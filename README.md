@@ -219,7 +219,7 @@ discfw is built from source code. These parts from FiiO are the exceptions:
 
 - **Parts on the player that discfw never writes:** the boot loader (`mtd0`), FiiO's Linux 4.4.94 kernel (`mtd1`) and the recovery system (`mtd3`, `mtd4`).
 - **Parts that discfw reads at boot from the recovery system (`mtd4`, FiiO firmware):**
-  - 4 kernel modules: microSD card, Wi-Fi and helpers.
+  - 4 kernel modules: `soc_msc.ko` (microSD card), `bcmdhd.ko` (Wi-Fi), `utils.ko` and `soc_utils.ko` (helpers).
   - The Broadcom Wi-Fi firmware and board calibration.
   - The Bluetooth patch file.
 
