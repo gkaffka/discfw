@@ -140,7 +140,7 @@ To use an image file, use `discfw-flasher update discfw-VERSION.squashfs`. The p
 2. Choose **Restore stock firmware**. You can also use a terminal: `discfw-flasher restore-stock`.
 3. Do steps 5–8 of [Install](#install).
 
-The flasher downloads FiiO's V2.57 update file (105 MB, from `fiio-firmware.fiio.net`). It decrypts the file and checks it by SHA-256. Then it writes FiiO's original root file system. Your stock settings stay. The discfw folder `/usr/data/discfw` also stays, and the stock firmware ignores it.
+The flasher downloads FiiO's update file from `fiio-firmware.fiio.net`. Then it writes FiiO's original root file system. Your stock settings stay. The discfw folder `/usr/data/discfw` also stays, and the stock firmware ignores it.
 
 ## Status
 
@@ -218,12 +218,12 @@ For more information, refer to [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#design)
 discfw is built from source code. These parts from FiiO are the exceptions:
 
 - **Parts on the player that discfw never writes:** the boot loader (`mtd0`), FiiO's Linux 4.4.94 kernel (`mtd1`) and the recovery system (`mtd3`, `mtd4`).
-- **Parts that discfw reads at boot from the recovery system (`mtd4`, FiiO firmware V2.57):**
+- **Parts that discfw reads at boot from the recovery system (`mtd4`, FiiO firmware):**
   - 4 kernel modules: microSD card, Wi-Fi and helpers.
   - The Broadcom Wi-Fi firmware and board calibration.
   - The Bluetooth patch file.
 
-  The image does not contain these parts. discfw checks each file by SHA-256 before it loads it. The installers write discfw only to a player that has FiiO's V2.57 recovery system.
+  The image does not contain these parts. discfw checks each file by SHA-256 before it loads it. The installers write discfw only to a player that has FiiO's recovery system.
 
 The kernel and the modules are GPL, but their source code is not available from FiiO [at this time](https://www.head-fi.org/threads/echoes-of-time-snowsky-disc-pure-audio-player-is-officially-released.979352/page-22#post-19294162). The radio firmware is closed-source code from Broadcom.
 
