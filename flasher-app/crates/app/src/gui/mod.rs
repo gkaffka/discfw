@@ -270,7 +270,7 @@ impl Flasher {
             Ok(i) if self.action == Action::Update && !i.has_discflash => {
                 Some("This image has no /usr/sbin/discflash, so it cannot update over USB serial; use Install.".into())
             }
-            Ok(i) if self.action == Action::Update && i.flavor == Flavor::Stock => Some("The stock firmware goes back with Restore stock, not Update.".into()),
+            Ok(i) if self.action == Action::Update && matches!(i.flavor, Flavor::Stock(_)) => Some("The stock firmware goes back with Restore stock, not Update.".into()),
             Ok(_) => None,
             Err(e) => Some(e.to_string()),
         };
@@ -495,9 +495,13 @@ fn run_job(action: Action, image: Option<Image>, zip: Option<PathBuf>, rep: &Rep
             Ok(format!("{}\n\n{AFTER_FULL_WRITE}", out.summary))
         }
         Action::Restore => {
-            let path = stock::image(zip.as_deref(), rep)?;
-            let img = image::open(&path)?;
-            let out = session::run(session::Job::Write { image: &img, skip_same: true }, rep)?;
+            let out = match zip {
+                Some(zip) => {
+                    let img = image::open(&stock::image_from_zip(&zip, rep)?)?;
+                    session::run(session::Job::Write { image: &img, skip_same: true }, rep)?
+                }
+                None => session::run(session::Job::RestoreStock, rep)?,
+            };
             Ok(format!("{}\n\n{AFTER_FULL_WRITE}", out.summary))
         }
         Action::Update => {
@@ -527,7 +531,7 @@ fn pick_file(ui: &AppWindow, app: &App, zip: bool) -> impl Fn() + 'static {
             return;
         }
         let dialog = if zip {
-            rfd::AsyncFileDialog::new().set_title("Choose FiiO's V2.57 update").add_filter("FiiO update (zip)", &["zip"])
+            rfd::AsyncFileDialog::new().set_title("Choose FiiO's update for the Disc's stock version").add_filter("FiiO update (zip)", &["zip"])
         } else {
             rfd::AsyncFileDialog::new().set_title("Choose a discfw image").add_filter("discfw image (*.squashfs)", &["squashfs"])
         };

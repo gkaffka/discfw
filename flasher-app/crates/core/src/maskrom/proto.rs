@@ -1,5 +1,7 @@
 //! Mirror of `writer/proto.h` (the test below keeps them equal).
 
+use crate::stock;
+
 pub const WR_LOAD: u32 = 0xa0c0_0000;
 pub const WR_MAX_CODE: u32 = 0x0004_0000;
 pub const WR_PLAN: u32 = 0xa0b0_0000;
@@ -11,8 +13,9 @@ pub const WR_MAX_BLOCKS: u32 = 768;
 
 pub const PLAN_MAGIC: u32 = 0x5057_4644;
 pub const STATUS_MAGIC: u32 = 0x5357_4644;
-pub const PROTO_VERSION: u32 = 2;
-pub const PLAN_SIZE: u32 = 256;
+pub const PROTO_VERSION: u32 = 3;
+pub const PLAN_SIZE: u32 = 512;
+pub const MAX_PAIRS: u32 = 4;
 
 pub const CMD_PROBE: u32 = 1;
 pub const CMD_WRITE: u32 = 2;
@@ -52,6 +55,7 @@ pub const S_BASE: usize = 40;
 pub const S_CYCLES: usize = 72;
 pub const S_ECC_UNCOR: usize = 88;
 pub const S_ECC_UNCOR_PG: usize = 89;
+pub const S_PAIR: usize = 90;
 pub const S_BAD: usize = 96;
 pub const S_OOB_P0: usize = 1024;
 pub const S_OOB_P1: usize = 2048;
@@ -82,7 +86,7 @@ pub const E_NO_SPACE: u32 = 13;
 pub const E_FINAL: u32 = 14;
 pub const E_STATE: u32 = 15;
 
-/// Every chip in `writer/chips.h`: the 2 Gbit 2 KiB-page SPI NANDs of FiiO's stock V2.57 kernel.
+/// Every chip in `writer/chips.h`: the 2 Gbit 2 KiB-page SPI NANDs of FiiO's stock kernel.
 pub const NAND_CHIPS: &[(u32, &str)] = &[
     (0xc8d2, "GigaDevice GD5F2GQ4UB"),
     (0xc8b2, "GigaDevice GD5F2GQ4UC"),
@@ -115,7 +119,7 @@ pub fn error_text(e: u32, detail: u32) -> String {
     match e {
         E_PLAN => format!("the writer rejected the flash plan ({detail})"),
         E_NAND_ID => format!(
-            "unknown NAND chip (ID {:04x}, {:04x} read without the address byte): not one of the 256 MiB chips FiiO's V2.57 firmware supports",
+            "unknown NAND chip (ID {:04x}, {:04x} read without the address byte): not one of the 256 MiB chips FiiO's stock kernel supports",
             detail & 0xffff,
             detail >> 16
         ),
@@ -123,10 +127,12 @@ pub fn error_text(e: u32, detail: u32) -> String {
         E_IMAGE_SHA => "the image arrived corrupted over USB (sha256 differs); try another cable or port".into(),
         E_BASE_HEADER => format!("{} has no valid header", base_name(detail)),
         E_BASE_MISMATCH => format!(
-            "{} is not FiiO V2.57's; discfw installs only on a Disc with stock V2.57 kernel and recovery (update the stock firmware to V2.57 first)",
-            base_name(detail)
+            "{} is not FiiO's; discfw installs only on a Disc with stock firmware {} (update the stock firmware to {} first)",
+            base_name(detail),
+            stock::names(),
+            stock::newest().name
         ),
-        E_BASE_ECC => format!("the stock base reads back different from V2.57, and page {detail} reports an uncorrectable NAND error"),
+        E_BASE_ECC => format!("the stock kernel or recovery reads back different from FiiO's, and page {detail} reports an uncorrectable NAND error"),
         E_TOO_MANY_BAD => format!("{detail} bad blocks in the rootfs partition"),
         E_OOB_UNSTABLE => format!("bad-block marker of block {detail} reads inconsistently"),
         E_UNLOCK => "could not unlock the NAND for writing".into(),
@@ -178,6 +184,7 @@ mod tests {
             ("STATUS_MAGIC", super::STATUS_MAGIC as u64),
             ("PROTO_VERSION", super::PROTO_VERSION as u64),
             ("PLAN_SIZE", super::PLAN_SIZE as u64),
+            ("MAX_PAIRS", super::MAX_PAIRS as u64),
             ("CMD_PROBE", super::CMD_PROBE as u64),
             ("CMD_WRITE", super::CMD_WRITE as u64),
             ("FLAG_SKIP_SAME", super::FLAG_SKIP_SAME as u64),
@@ -196,7 +203,7 @@ mod tests {
         same!(
             S_MAGIC, S_VERSION, S_STATE, S_ERROR, S_DETAIL, S_STEPS, S_ERASED, S_NAND_ID, S_A0, S_B0, S_CONFIG0, S_CPCCR,
             S_CPAPCR, S_CPMPCR, S_DONE, S_WRITTEN, S_SKIPPED, S_RETRIED, S_ECC_FIXED, S_NBAD, S_PHYS, S_HASHED, S_TOTAL, S_CP0_STATUS,
-            S_IMG_SHA, S_FINAL_SHA, S_BASE, S_CYCLES, S_ECC_UNCOR, S_ECC_UNCOR_PG, S_BAD, S_OOB_P0, S_OOB_P1, S_OOB_P0_ECC, ST_NEW, ST_IMAGE, ST_GATE,
+            S_IMG_SHA, S_FINAL_SHA, S_BASE, S_CYCLES, S_ECC_UNCOR, S_ECC_UNCOR_PG, S_PAIR, S_BAD, S_OOB_P0, S_OOB_P1, S_OOB_P0_ECC, ST_NEW, ST_IMAGE, ST_GATE,
             ST_SCAN, ST_WRITE, ST_FINAL, ST_DONE, ST_FAILED, E_OK, E_PLAN, E_NAND_ID, E_SFC, E_IMAGE_SHA,
             E_BASE_HEADER, E_BASE_MISMATCH, E_BASE_ECC, E_TOO_MANY_BAD, E_OOB_UNSTABLE, E_UNLOCK, E_BLOCK, E_NO_SPACE,
             E_FINAL, E_STATE

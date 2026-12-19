@@ -1,4 +1,4 @@
-//! Rootfs images the flasher accepts: discfw (checked squashfs) or FiiO's stock V2.57 rootfs (exact hash).
+//! Rootfs images the flasher accepts: discfw (checked squashfs) or a FiiO stock rootfs (exact hash).
 
 use std::fs::File;
 use std::io::Read;
@@ -7,10 +7,8 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use crate::squashfs::{Kind, Squashfs};
+use crate::stock::{self, Version};
 use crate::{BLOCK, Error, MTD2_MAX_BLOCKS, Result};
-
-pub const STOCK_LEN: u64 = 80_596_992;
-pub const STOCK_SHA256: &str = "111e4dd7ee3d7ff91ba7e61181690be7ffd22bd1bbd13ad513f5f015ffb302ae";
 
 pub const BOOT_PATHS: &[(&str, bool)] = &[
     ("/linuxrc", false),
@@ -26,7 +24,7 @@ pub const UPDATE_PATHS: &[&str] = &["/usr/sbin/discflash"];
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Flavor {
     Discfw { version: String },
-    Stock,
+    Stock(&'static Version),
 }
 
 #[derive(Debug, Clone)]
@@ -60,7 +58,7 @@ impl Image {
     pub fn describe(&self) -> String {
         match &self.flavor {
             Flavor::Discfw { version } => format!("{version} ({} blocks)", self.blocks()),
-            Flavor::Stock => format!("FiiO stock V2.57 rootfs ({} blocks)", self.blocks()),
+            Flavor::Stock(v) => format!("FiiO stock {} rootfs ({} blocks)", v.name, self.blocks()),
         }
     }
 }
@@ -106,7 +104,7 @@ pub fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// Validates an image file: FiiO's stock V2.57 rootfs (by hash) or a discfw image that can boot.
+/// Validates an image file: a FiiO stock rootfs (by hash) or a discfw image that can boot.
 pub fn open(path: &Path) -> Result<Image> {
     let mut head = [0u8; 96];
     let file_len = {
@@ -122,13 +120,13 @@ pub fn open(path: &Path) -> Result<Image> {
     if len > MTD2_MAX_BLOCKS as u64 * BLOCK as u64 {
         return Err(Error::Image(format!("{} uses {len} bytes; the rootfs partition takes at most 96 MiB", path.display())));
     }
-    if len == STOCK_LEN {
+    if stock::VERSIONS.iter().any(|v| v.rootfs_len == len) {
         let (sha, tail_zero) = sha256_prefix(path, len)?;
-        if sha == STOCK_SHA256 {
+        if let Some(v) = stock::VERSIONS.iter().find(|v| v.rootfs_len == len && v.rootfs_sha256 == sha) {
             if !tail_zero {
-                return Err(Error::Image(format!("{} has data after FiiO's V2.57 rootfs", path.display())));
+                return Err(Error::Image(format!("{} has data after FiiO's {} rootfs", path.display(), v.name)));
             }
-            return Ok(Image { path: path.into(), flavor: Flavor::Stock, file_len, len, sha256: sha, has_discflash: false });
+            return Ok(Image { path: path.into(), flavor: Flavor::Stock(v), file_len, len, sha256: sha, has_discflash: false });
         }
     }
     let fs = Squashfs::open(path).map_err(|e| Error::Image(format!("{}: {e}", path.display())))?;

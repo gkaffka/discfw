@@ -10,6 +10,8 @@
 
 ### Misc
 
+- Flasher supports 2.73 stock firmware
+
 ## [1.0.1] - 2026-12-12 
 
 ### Added

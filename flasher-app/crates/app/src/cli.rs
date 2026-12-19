@@ -43,9 +43,9 @@ pub enum Cmd {
         #[arg(long, short)]
         yes: bool,
     },
-    /// Full write of FiiO's stock V2.57 rootfs (downloads FiiO's update unless --zip is given)
+    /// Full write of FiiO's stock rootfs that goes with the Disc's kernel (downloads FiiO's update unless --zip is given)
     RestoreStock {
-        /// FiiO's SNOWSKY_DISC_update_20260909_v257.zip
+        /// FiiO's update for the Disc's kernel, e.g. SNOWSKY_DISC_update_20261216_v273.zip
         #[arg(long)]
         zip: Option<PathBuf>,
         #[arg(long, short)]
@@ -149,13 +149,19 @@ fn resolve(src: Source, rep: &Reporter) -> Result<Image, Error> {
     image::open(&path)
 }
 
-fn full_write(img: &Image, skip_same: bool, yes: bool, rep: &Reporter) -> Result<(), Error> {
-    eprintln!("image: {} ({})\nsha256: {}", img.path.display(), img.describe(), img.sha256);
+fn full_write(job: Job, yes: bool, rep: &Reporter) -> Result<(), Error> {
+    match &job {
+        Job::Write { image: img, .. } => eprintln!("image: {} ({})\nsha256: {}", img.path.display(), img.describe(), img.sha256),
+        _ => eprintln!("image: FiiO's stock rootfs for the kernel the Disc has ({}), downloaded from FiiO if not cached", stock::names()),
+    }
     confirm(
-        "Writes only the rootfs partition, after the Disc proves its kernel and recovery are FiiO V2.57. Takes about a minute; do not unplug.",
+        &format!(
+            "Writes only the rootfs partition, after the Disc proves its kernel and recovery are FiiO's ({}). Takes about a minute; do not unplug.",
+            stock::names()
+        ),
         yes,
     )?;
-    let out = session::run(Job::Write { image: img, skip_same }, rep)?;
+    let out = session::run(job, rep)?;
     eprintln!("{}\n{AFTER_FULL_WRITE}", out.summary);
     Ok(())
 }
@@ -173,16 +179,16 @@ pub fn run(cmd: Cmd) -> Result<(), Error> {
         }
         Cmd::Install { src, no_skip, yes } => {
             let img = resolve(src, &rep)?;
-            if img.flavor == Flavor::Stock {
-                eprintln!("this is FiiO's stock rootfs");
+            if let Flavor::Stock(v) = img.flavor {
+                eprintln!("this is FiiO's stock {} rootfs", v.name);
             }
-            full_write(&img, !no_skip, yes, &rep)
+            full_write(Job::Write { image: &img, skip_same: !no_skip }, yes, &rep)
         }
-        Cmd::RestoreStock { zip, yes } => {
-            let path = stock::image(zip.as_deref(), &rep)?;
-            let img = image::open(&path)?;
-            full_write(&img, true, yes, &rep)
+        Cmd::RestoreStock { zip: Some(zip), yes } => {
+            let img = image::open(&stock::image_from_zip(&zip, &rep)?)?;
+            full_write(Job::Write { image: &img, skip_same: true }, yes, &rep)
         }
+        Cmd::RestoreStock { zip: None, yes } => full_write(Job::RestoreStock, yes, &rep),
         Cmd::Update { src, port, yes } => {
             let img = resolve(src, &rep)?;
             eprintln!("image: {} ({})", img.path.display(), img.describe());

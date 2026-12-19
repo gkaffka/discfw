@@ -18,8 +18,9 @@
 
 #define PLAN_MAGIC      0x50574644u
 #define STATUS_MAGIC    0x53574644u
-#define PROTO_VERSION   2u
-#define PLAN_SIZE       256u
+#define PROTO_VERSION   3u
+#define PLAN_SIZE       512u
+#define MAX_PAIRS       4u
 
 #define CMD_PROBE       1u
 #define CMD_WRITE       2u
@@ -63,6 +64,7 @@
 #define S_CYCLES        72
 #define S_ECC_UNCOR     88
 #define S_ECC_UNCOR_PG  89
+#define S_PAIR          90
 #define S_BAD           96
 #define S_OOB_P0        1024
 #define S_OOB_P1        2048

@@ -58,16 +58,20 @@ fn rejects_non_images() {
 
 #[test]
 fn stock_decrypts_from_fiio_zip() {
-    let cached = cache::dir().join(stock::ZIP_NAME);
-    let Some(zip) = existing(&format!("dl/stock/{}", stock::ZIP_NAME)).or_else(|| cached.is_file().then_some(cached)) else { return };
     if std::env::var_os("DISCFW_SLOW_TESTS").is_none() {
-        eprintln!("skipped: set DISCFW_SLOW_TESTS=1 (decrypts 80 MB)");
+        eprintln!("skipped: set DISCFW_SLOW_TESTS=1 (decrypts 80 MB per version)");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("discfw-flasher-stock-{}", std::process::id()));
-    let out = stock::build_from_zip(&zip, &dir, &Reporter::new(|_| {})).unwrap();
-    let img = image::open(&out).unwrap();
-    assert_eq!(img.flavor, Flavor::Stock);
-    assert_eq!(img.blocks(), 615);
-    std::fs::remove_dir_all(&dir).unwrap();
+    for v in &stock::VERSIONS {
+        let cached = cache::dir().join(v.zip_name);
+        let Some(zip) = existing(&format!("dl/stock/{}", v.zip_name)).or_else(|| cached.is_file().then_some(cached)) else { continue };
+        let dir = std::env::temp_dir().join(format!("discfw-flasher-stock-{}-{}", v.tag, std::process::id()));
+        let (out, got) = stock::build_from_zip(&zip, &dir, &Reporter::new(|_| {})).unwrap();
+        assert_eq!(got, v);
+        let img = image::open(&out).unwrap();
+        assert_eq!(img.flavor, Flavor::Stock(v));
+        assert_eq!(img.blocks(), v.rootfs_blocks());
+        assert_eq!(discfw_flasher_core::sha256_hex(&img.load_blocks().unwrap()), v.rootfs_blocks_sha256, "{}", v.name);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

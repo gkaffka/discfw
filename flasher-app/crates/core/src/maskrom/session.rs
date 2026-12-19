@@ -2,11 +2,12 @@
 
 use std::time::{Duration, Instant};
 
-use super::plan::{BASE_V257, Plan};
+use super::plan::{Pair, Plan, unhex};
 use super::proto::*;
 use super::usb::{self, MaskRom};
-use crate::image::{Image, hex};
+use crate::image::{self, Flavor, Image, hex};
 use crate::platform::{lock, power};
+use crate::stock::{self, RECOVERY, VERSIONS, Version};
 use crate::{Error, Reporter, Result};
 
 pub const SPL: &[u8] = include_bytes!("../../payload/spl.bin");
@@ -20,7 +21,10 @@ const BLOCKS_PER_STEP: u32 = 4;
 const MIB_PER_STEP: u32 = 1;
 
 pub enum Job<'a> {
+    /// discfw on any stock kernel of `stock::VERSIONS`; a stock rootfs only on its own kernel.
     Write { image: &'a Image, skip_same: bool },
+    /// The stock rootfs of the kernel the gate finds: from the cache, else downloaded then (the Disc waits in mask-ROM).
+    RestoreStock,
     Probe,
 }
 
@@ -101,7 +105,7 @@ fn upload(rom: &mut MaskRom, addr: u32, data: &[u8], what: &str, rep: &Reporter)
 
 fn stage_name(state: u32) -> &'static str {
     match state {
-        ST_GATE => "Checking the stock V2.57 base",
+        ST_GATE => "Checking FiiO's kernel and recovery",
         ST_IMAGE => "Checking the uploaded image",
         ST_SCAN => "Scanning for bad blocks",
         ST_WRITE => "Writing the rootfs",
@@ -112,24 +116,24 @@ fn stage_name(state: u32) -> &'static str {
 
 pub fn run(job: Job, rep: &Reporter) -> Result<Outcome> {
     let _lock = lock::acquire()?;
-    let (plan, image_data) = match &job {
+    let write = |flags, pairs| Plan { command: CMD_WRITE, flags, blocks_per_step: BLOCKS_PER_STEP, mib_per_step: MIB_PER_STEP, pairs };
+    let (plan, kernels, mut image_data, mut described) = match &job {
         Job::Write { image, skip_same } => {
             let data = image.load_blocks()?;
             let sha: [u8; 32] = <sha2::Sha256 as sha2::Digest>::digest(&data).into();
-            let plan = Plan {
-                command: CMD_WRITE,
-                nblocks: image.blocks(),
-                flags: if *skip_same { FLAG_SKIP_SAME } else { 0 },
-                blocks_per_step: BLOCKS_PER_STEP,
-                mib_per_step: MIB_PER_STEP,
-                image_sha: sha,
+            let kernels: Vec<&'static Version> = match image.flavor {
+                Flavor::Stock(v) => vec![v],
+                Flavor::Discfw { .. } => VERSIONS.iter().collect(),
             };
-            (plan, Some(data))
+            let pairs = kernels.iter().map(|v| Pair { kernel: &v.kernel, nblocks: image.blocks(), image_sha: sha }).collect();
+            (write(if *skip_same { FLAG_SKIP_SAME } else { 0 }, pairs), kernels, Some(data), Some(image.describe()))
         }
-        Job::Probe => (
-            Plan { command: CMD_PROBE, nblocks: 0, flags: 0, blocks_per_step: 1, mib_per_step: MIB_PER_STEP, image_sha: [0; 32] },
-            None,
-        ),
+        Job::RestoreStock => {
+            let kernels: Vec<&'static Version> = VERSIONS.iter().collect();
+            let pairs = kernels.iter().map(|v| Pair { kernel: &v.kernel, nblocks: v.rootfs_blocks(), image_sha: unhex(v.rootfs_blocks_sha256) }).collect();
+            (write(FLAG_SKIP_SAME, pairs), kernels, None, None)
+        }
+        Job::Probe => (Plan { command: CMD_PROBE, flags: 0, blocks_per_step: 1, mib_per_step: MIB_PER_STEP, pairs: Vec::new() }, Vec::new(), None, None),
     };
     let info = wait_for_device(rep, Duration::from_secs(24 * 3600))?;
     rep.log(usb::describe(&info));
@@ -152,7 +156,7 @@ pub fn run(job: Job, rep: &Reporter) -> Result<Outcome> {
     let mut phase_start = Instant::now();
     let status = loop {
         rep.check()?;
-        let s = words(&rom.read(WR_STATUS, 256)?);
+        let s = words(&rom.read(WR_STATUS, 512)?);
         let state = s[S_STATE];
         if state != last_state {
             if last_state != u32::MAX && last_state != ST_NEW {
@@ -167,17 +171,29 @@ pub fn run(job: Job, rep: &Reporter) -> Result<Outcome> {
         match state {
             ST_DONE | ST_FAILED => break s,
             ST_IMAGE if !uploaded => {
+                let v = *kernels.get(s[S_PAIR] as usize).ok_or_else(|| Error::Device { msg: format!("the writer chose pair {}", s[S_PAIR]), written: false })?;
+                rep.log(format!("main kernel: FiiO {}", v.name));
+                if image_data.is_none() {
+                    let img = image::open(&stock::image(v, rep)?)?;
+                    let pair = &plan.pairs[s[S_PAIR] as usize];
+                    let data = img.load_blocks()?;
+                    if img.flavor != Flavor::Stock(v) || img.blocks() != pair.nblocks || hex(&<sha2::Sha256 as sha2::Digest>::digest(&data)) != hex(&pair.image_sha) {
+                        return Err(Error::Image(format!("{} is not FiiO's {} rootfs", img.path.display(), v.name)));
+                    }
+                    described = Some(img.describe());
+                    image_data = Some(data);
+                }
                 let data = image_data.as_ref().expect("write job");
                 rep.stage("Uploading the image");
                 upload(&mut rom, WR_IMAGE, data, "image upload", rep)?;
                 uploaded = true;
                 rep.stage(stage_name(ST_IMAGE));
             }
-            ST_GATE => rep.progress(s[S_HASHED] as u64, BASE_V257.iter().map(|b| b.len as u64).sum()),
+            ST_GATE => rep.progress(s[S_HASHED] as u64, gate_bytes()),
             ST_IMAGE | ST_FINAL => rep.progress(s[S_HASHED] as u64, s[S_TOTAL].max(1) as u64),
             ST_WRITE => {
                 rep.commit();
-                rep.progress(s[S_DONE] as u64, plan.nblocks as u64);
+                rep.progress(s[S_DONE] as u64, (s[S_TOTAL] as u64 / crate::BLOCK as u64).max(1));
             }
             _ => {}
         }
@@ -192,22 +208,22 @@ pub fn run(job: Job, rep: &Reporter) -> Result<Outcome> {
     };
     rep.log(format!("writer: {} steps in {:.1} s", status[S_STEPS], t0.elapsed().as_secs_f64()));
     if status[S_STATE] == ST_FAILED {
-        return Err(Error::Device { msg: error_text(status[S_ERROR], status[S_DETAIL]), written: status[S_ERASED] != 0 });
+        return Err(Error::Device { msg: failure_text(&status, &kernels), written: status[S_ERASED] != 0 });
     }
     let full = words(&rom.read(WR_STATUS, if plan.command == CMD_PROBE { WR_STATUS_LEN as usize } else { 512 })?);
     let summary = match &job {
-        Job::Write { image, .. } => {
+        Job::Write { .. } | Job::RestoreStock => {
             let final_sha = sha_at(&status, S_FINAL_SHA);
-            let want = hex(&plan.image_sha);
+            let want = plan.pairs.get(status[S_PAIR] as usize).map(|p| hex(&p.image_sha)).unwrap_or_default();
             if final_sha != want {
                 return Err(Error::Device { msg: format!("read-back sha256 {final_sha}, expected {want}"), written: true });
             }
             if full[S_ECC_UNCOR] != 0 {
-                rep.log(format!("stock base hashed as V2.57 although {} page(s) reported uncorrectable ECC (first: page {})", full[S_ECC_UNCOR], full[S_ECC_UNCOR_PG]));
+                rep.log(format!("stock kernel and recovery hashed as FiiO's although {} page(s) reported uncorrectable ECC (first: page {})", full[S_ECC_UNCOR], full[S_ECC_UNCOR_PG]));
             }
             format!(
                 "{}: {} blocks written, {} unchanged, {} retried, {} bad blocks skipped; read back and verified",
-                image.describe(),
+                described.as_deref().unwrap_or("image"),
                 status[S_WRITTEN],
                 status[S_SKIPPED],
                 status[S_RETRIED],
@@ -253,8 +269,26 @@ fn uncor_note(s: &[u32]) -> String {
     }
 }
 
+fn gate_bytes() -> u64 {
+    VERSIONS.iter().map(|v| v.kernel.len as u64).max().unwrap_or(0) + RECOVERY.iter().map(|b| b.len as u64).sum::<u64>()
+}
+
 fn rep_written(state: u32) -> bool {
     state >= ST_WRITE
+}
+
+/// A main kernel FiiO ships but this image does not go with gets a pointer to the right stock update.
+fn failure_text(s: &[u32], kernels: &[&'static Version]) -> String {
+    if s[S_ERROR] == E_BASE_MISMATCH && s[S_DETAIL] == 0 {
+        let found = stock::by_kernel(s[S_BASE], &sha_at(s, S_BASE + 2));
+        if let (Some(v), [want]) = (found, kernels) {
+            return format!(
+                "the Disc has FiiO's {} kernel, and FiiO's {} rootfs does not go with it; restore with FiiO's {} update ({})",
+                v.name, want.name, v.name, v.zip_name
+            );
+        }
+    }
+    error_text(s[S_ERROR], s[S_DETAIL])
 }
 
 pub fn probe_report(s: &[u32]) -> String {
@@ -271,13 +305,17 @@ pub fn probe_report(s: &[u32]) -> String {
         s[S_CPAPCR],
         s[S_CPMPCR]
     );
-    for (i, (name, base)) in ["main kernel", "recovery kernel", "recovery rootfs"].iter().zip(BASE_V257.iter()).enumerate() {
+    for (i, name) in ["main kernel", "recovery kernel", "recovery rootfs"].iter().enumerate() {
         let w = S_BASE + i * 10;
         let sha = sha_at(s, w + 2);
-        let ok = s[w] == base.len && sha == base.sha256;
-        r += &format!("{name}: {} bytes, {} bad blocks, sha256 {sha} {}\n", s[w], s[w + 1], if ok { "= V2.57" } else { "!= V2.57" });
+        let verdict = match i {
+            0 => stock::by_kernel(s[w], &sha).map_or_else(|| format!("= no FiiO version known ({})", stock::names()), |v| format!("= FiiO {}", v.name)),
+            _ if s[w] == RECOVERY[i - 1].len && sha == RECOVERY[i - 1].sha256 => "= FiiO recovery 18".into(),
+            _ => "!= FiiO recovery 18".into(),
+        };
+        r += &format!("{name}: {} bytes, {} bad blocks, sha256 {sha} {verdict}\n", s[w], s[w + 1]);
     }
-    r += &format!("stock base ECC: {} page(s) corrected{}\n", s[S_ECC_FIXED], uncor_note(s));
+    r += &format!("stock kernel and recovery ECC: {} page(s) corrected{}\n", s[S_ECC_FIXED], uncor_note(s));
     let nbad = s[S_NBAD] as usize;
     let bad: Vec<String> = s[S_BAD..S_BAD + nbad.min(MAX_BAD as usize)].iter().map(|b| format!("{b} (mtd2 {})", b - MTD2_FIRST)).collect();
     r += &format!("mtd2 bad blocks (OOB byte 0 of page 0 != ff, ECC on, as the stock kernel reads it): {nbad}: {}\n", bad.join(", "));
@@ -304,4 +342,51 @@ pub fn probe_report(s: &[u32]) -> String {
         r += &format!("CP0 Count per phase: {}\n", cyc.join(", "));
     }
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::maskrom::plan::unhex;
+
+    fn status(kernel: &str, recovery_ok: bool) -> Vec<u32> {
+        let mut s = vec![0u32; WR_STATUS_LEN as usize / 4];
+        let mut put = |w: usize, len: u32, sha: &str| {
+            s[w] = len;
+            for (i, c) in unhex(sha).chunks(4).enumerate() {
+                s[w + 2 + i] = u32::from_le_bytes(c.try_into().unwrap());
+            }
+        };
+        put(S_BASE, 4_423_744, kernel);
+        for (i, p) in RECOVERY.iter().enumerate() {
+            put(S_BASE + (i + 1) * 10, p.len, if recovery_ok { p.sha256 } else { kernel });
+        }
+        s
+    }
+
+    #[test]
+    fn mismatch_names_the_stock_update_that_fits() {
+        let mut s = status(VERSIONS[1].kernel.sha256, true);
+        s[S_ERROR] = E_BASE_MISMATCH;
+        let t = failure_text(&s, &[&VERSIONS[0]]);
+        assert!(t.contains("FiiO's V2.73 kernel") && t.contains("V2.57 rootfs") && t.contains(VERSIONS[1].zip_name), "{t}");
+        let all: Vec<&'static Version> = VERSIONS.iter().collect();
+        let unknown = status(&"ab".repeat(32), true);
+        let mut u = unknown.clone();
+        u[S_ERROR] = E_BASE_MISMATCH;
+        for t in [failure_text(&u, &all), failure_text(&u, &[&VERSIONS[0]])] {
+            assert!(t.contains("the main kernel is not FiiO's") && t.contains("V2.57 or V2.73") && t.contains("to V2.73 first"), "{t}");
+        }
+        s[S_DETAIL] = 1;
+        assert!(failure_text(&s, &[&VERSIONS[0]]).starts_with("the recovery kernel is not FiiO's"));
+    }
+
+    #[test]
+    fn probe_names_the_stock_version() {
+        let r = probe_report(&status(VERSIONS[1].kernel.sha256, true));
+        assert!(r.contains(&format!("main kernel: 4423744 bytes, 0 bad blocks, sha256 {} = FiiO V2.73", VERSIONS[1].kernel.sha256)), "{r}");
+        assert_eq!(r.matches("= FiiO recovery 18").count(), 2, "{r}");
+        let r = probe_report(&status(&"ab".repeat(32), false));
+        assert!(r.contains("= no FiiO version known (V2.57 or V2.73)") && r.matches("!= FiiO recovery 18").count() == 2, "{r}");
+    }
 }

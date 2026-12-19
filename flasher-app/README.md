@@ -36,7 +36,7 @@ The macOS and Windows binaries and the discfw image `discfw-VERSION.squashfs` ar
 ```
 discfw-flasher install IMAGE      full write in mask-ROM mode
 discfw-flasher update IMAGE       update a player that runs discfw
-discfw-flasher restore-stock      full write of FiiO's V2.57 system (--zip FILE: use a downloaded FiiO update)
+discfw-flasher restore-stock      full write of FiiO's system that goes with the player's kernel (--zip FILE: use a downloaded FiiO update)
 discfw-flasher probe              mask-ROM mode, read only: check the player, write nothing
 discfw-flasher check IMAGE        check an image file
 discfw-flasher udev --install     Linux: allow USB access without root
@@ -48,10 +48,13 @@ discfw-flasher gui IMAGE          open the window with an image already chosen
 ## How a full write works
 
 1. The boot ROM loads a RAM loader from diskOS and our writer (`writer/`).
-2. The writer accepts only a NAND chip that FiiO's V2.57 kernel supports. Then it uses SHA-256 to make sure that the
-   kernel and the recovery system are FiiO V2.57. If they are not, the writer stops before it writes anything.
+2. The writer accepts only a NAND chip that FiiO's stock kernel supports. Then it uses SHA-256 to make sure that the
+   kernel is FiiO's V2.57 or V2.73 and the recovery system is FiiO's (recovery 18). If they are not, the writer stops
+   before it writes anything.
 3. The flasher uploads the image. It sends only the used part, approximately 22 MB for discfw. The writer checks the
-   SHA-256 of the image.
+   SHA-256 of the image. A stock system goes only with the kernel of the same version: restore-stock writes the system
+   of the version that the writer found, and downloads FiiO's update for it if necessary. With `--zip`, a FiiO update
+   of the other version is refused before anything is written.
 4. The writer finds bad blocks with the rule of the stock kernel. Thus, the kernel finds each block where it expects
    it. The writer skips blocks that already contain the same data, and writes the other blocks. It reads back each
    block that it wrote. If the stock kernel refuses the ECC status of a page, the writer writes that page again.

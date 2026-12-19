@@ -479,7 +479,7 @@ export component AppWindow inherits Window {
                 if root.screen == Screen.source: VerticalLayout {
                     spacing: 12px;
                     Radio {
-                        text: root.action == Action.restore ? "Download FiiO's V2.57 update from fiio-firmware.fiio.net" : "Download the newest image from GitHub";
+                        text: root.action == Action.restore ? "Download the matching FiiO update from fiio-firmware.fiio.net" : "Download the newest image from GitHub";
                         selected: root.source == Source.latest;
                         enabled: !root.busy;
                         clicked => {

@@ -254,6 +254,20 @@ static void make_base(void)
 static u32 status_buf[WR_CLEAR_LEN / 4];
 static struct plan plan;
 
+static void seal(void) { sha(&plan, PLAN_SIZE - 32, plan.self_sha); }
+
+/* kernel_flip != 0: a kernel of the same length that the NAND does not hold */
+static void add_pair(u32 kernel_flip, const u8 *image, u32 nblocks)
+{
+    struct pair *q = &plan.pair[plan.npairs++];
+    q->kernel = base[0];
+    q->kernel.sha[31] ^= (u8)kernel_flip;
+    q->nblocks = nblocks;
+    if (image)
+        sha(image, nblocks * BLOCK_SIZE, q->image_sha);
+    seal();
+}
+
 static void make_plan(u32 command, const u8 *image, u32 nblocks, u32 flags)
 {
     memset(&plan, 0, sizeof plan);
@@ -261,16 +275,24 @@ static void make_plan(u32 command, const u8 *image, u32 nblocks, u32 flags)
     plan.version = PROTO_VERSION;
     plan.size = PLAN_SIZE;
     plan.command = command;
-    plan.nblocks = nblocks;
     plan.flags = flags;
     plan.blocks_per_step = 3;
     plan.mib_per_step = 1;
-    if (image)
-        sha(image, nblocks * BLOCK_SIZE, plan.image_sha);
-    memcpy(plan.base, base, sizeof base);
-    sha(&plan, PLAN_SIZE - 32, plan.self_sha);
+    plan.recovery[0] = base[1];
+    plan.recovery[1] = base[2];
+    if (command == CMD_WRITE)
+        add_pair(0, image, nblocks);
+    seal();
     sim_plan = (const u8 *)&plan;
 }
+
+static void make_pairs(void)
+{
+    make_plan(CMD_WRITE, NULL, 1, 0);
+    plan.npairs = 0;
+    memset(plan.pair, 0, sizeof plan.pair);
+}
+
 
 static u32 run(void)
 {
@@ -310,6 +332,77 @@ static void check_nand(const u8 *img, u32 nblocks)
             }
         lb++;
     }
+}
+
+/* several stock kernels: the writer takes the image paired with the kernel it finds, and only that image */
+static void pair_tests(const u8 *img, const u8 *img2, u32 n)
+{
+    u32 st, m = n - 3, k;
+    u8 d[32];
+
+    make_pairs();
+    add_pair(1, img, n);
+    add_pair(2, img, n);
+    add_pair(0, img2, m);
+    sim_image = img2;
+    erases = 0;
+    st = run();
+    CHECK(st == ST_DONE && status_buf[S_PAIR] == 2 && status_buf[S_WRITTEN] == m && status_buf[S_TOTAL] == m * BLOCK_SIZE,
+          "third kernel matches: state %u error %u pair %u written %u", st, status_buf[S_ERROR], status_buf[S_PAIR], status_buf[S_WRITTEN]);
+    sha(img2, m * BLOCK_SIZE, d);
+    CHECK(memcmp((u8 *)&status_buf[S_FINAL_SHA], d, 32) == 0, "final sha of the paired image");
+    check_nand(img2, m);
+
+    sim_image = img;
+    erases = programs = 0;
+    st = run();
+    CHECK(st == ST_FAILED && status_buf[S_ERROR] == E_IMAGE_SHA && erases == 0 && programs == 0,
+          "image of another kernel's pair: state %u error %u erases %u", st, status_buf[S_ERROR], erases);
+
+    make_pairs();
+    add_pair(1, img, n);
+    add_pair(2, img, n);
+    sim_image = img;
+    st = run();
+    CHECK(st == ST_FAILED && status_buf[S_ERROR] == E_BASE_MISMATCH && status_buf[S_DETAIL] == 0 && erases == 0 && programs == 0,
+          "no pair for this kernel: state %u error %u detail %u", st, status_buf[S_ERROR], status_buf[S_DETAIL]);
+    CHECK(memcmp((u8 *)&status_buf[S_BASE + 2], base[0].sha, 32) == 0, "the kernel's hash is reported after a mismatch");
+
+    make_pairs();
+    add_pair(0, img, n);
+    plan.pair[0].kernel.len += BLOCK_SIZE;
+    seal();
+    st = run();
+    CHECK(st == ST_FAILED && status_buf[S_ERROR] == E_BASE_MISMATCH && status_buf[S_DETAIL] == 0 && erases == 0 && status_buf[S_HASHED] == 0,
+          "kernel of another length, refused before hashing: state %u error %u hashed %u", st, status_buf[S_ERROR], status_buf[S_HASHED]);
+
+    make_pairs();
+    add_pair(1, img, n);
+    add_pair(0, img, n);
+    plan.pair[0].kernel.len += BLOCK_SIZE;
+    seal();
+    st = run();
+    CHECK(st == ST_DONE && status_buf[S_PAIR] == 1, "length of one pair, hash of another: state %u error %u pair %u", st, status_buf[S_ERROR],
+          status_buf[S_PAIR]);
+    check_nand(img, n);
+
+    make_pairs();
+    seal();
+    st = run();
+    CHECK(st == ST_FAILED && status_buf[S_ERROR] == E_PLAN && status_buf[S_DETAIL] == 3, "no pairs: error %u detail %u", status_buf[S_ERROR], status_buf[S_DETAIL]);
+    for (k = 0; k < MAX_PAIRS; k++)
+        add_pair(k + 1, img, n);
+    plan.npairs++;
+    seal();
+    st = run();
+    CHECK(st == ST_FAILED && status_buf[S_ERROR] == E_PLAN && status_buf[S_DETAIL] == 3, "too many pairs: error %u detail %u", status_buf[S_ERROR],
+          status_buf[S_DETAIL]);
+    plan.npairs--;
+    plan.pair[1].nblocks = 0;
+    seal();
+    st = run();
+    CHECK(st == ST_FAILED && status_buf[S_ERROR] == E_PLAN && status_buf[S_DETAIL] == 4, "empty image in an unmatched pair: error %u detail %u",
+          status_buf[S_ERROR], status_buf[S_DETAIL]);
 }
 
 static u32 field_mask(const struct chip *c) { return (1u << c->ecc_bits) - 1u; }
@@ -483,8 +576,8 @@ int main(void)
 
     erases = programs = 0;
     make_plan(CMD_WRITE, img, n, 0);
-    plan.base[1].sha[0] ^= 1;
-    sha(&plan, PLAN_SIZE - 32, plan.self_sha);
+    plan.recovery[0].sha[0] ^= 1;
+    seal();
     st = run();
     CHECK(st == ST_FAILED && status_buf[S_ERROR] == E_BASE_MISMATCH && status_buf[S_DETAIL] == 1 && erases == 0 && programs == 0,
           "wrong base: state %u error %u", st, status_buf[S_ERROR]);
@@ -526,6 +619,7 @@ int main(void)
     power_on();
 
     chip_tests(img, img2, n);
+    pair_tests(img, img2, n);
 
     make_plan(CMD_WRITE, NULL, 1023, 0);
     st = run();
