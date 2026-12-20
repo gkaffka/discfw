@@ -1,0 +1,127 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Sat, 19 Dec 2026 21:01:32 +0100
+Subject: [PATCH] mtd: add read-only block devices that skip bad eraseblocks
+
+The FiiO Snowsky Disc's boot loader starts its vendor kernel with root=/dev/mtdblock_bbt_ro2: a read-only block device whose block i is the i-th good eraseblock of mtd2. Images are written that way, so a plain mtdblock reads them wrong past the first bad block. mtdblock_bbt_roN gives the same view; like the vendor driver, it maps the bad blocks once, and a block whose check fails counts as good.
+---
+ drivers/mtd/Kconfig           |  9 +++++
+ drivers/mtd/Makefile          |  1 +
+ drivers/mtd/mtdblock_bbt_ro.c | 76 +++++++++++++++++++++++++++++++++++
+ 3 files changed, 86 insertions(+)
+ create mode 100644 drivers/mtd/mtdblock_bbt_ro.c
+
+diff --git a/drivers/mtd/Kconfig b/drivers/mtd/Kconfig
+index 0421c6208..2970ce8fd 100644
+--- a/drivers/mtd/Kconfig
++++ b/drivers/mtd/Kconfig
+@@ -69,6 +69,15 @@ config MTD_BLOCK_RO
+ 	  You do not need this option for use with the DiskOnChip devices. For
+ 	  those, enable NFTL support (CONFIG_NFTL) instead.
+ 
++config MTD_BLOCK_BBT_RO
++	tristate "Read-only block devices that skip bad eraseblocks"
++	depends on BLOCK
++	select MTD_BLKDEVS
++	help
++	  Read-only block devices mtdblock_bbt_roN: block i of the disk is
++	  the i-th good eraseblock of mtdN. The boot loader and vendor kernel
++	  of the FiiO Snowsky Disc keep its root file system this way.
++
+ comment "Note that in some cases UBI block is preferred. See MTD_UBI_BLOCK."
+ 	depends on MTD_BLOCK || MTD_BLOCK_RO
+ 
+diff --git a/drivers/mtd/Makefile b/drivers/mtd/Makefile
+index 7b6dd53e8..1c95e26db 100644
+--- a/drivers/mtd/Makefile
++++ b/drivers/mtd/Makefile
+@@ -14,6 +14,7 @@ obj-y				+= parsers/
+ obj-$(CONFIG_MTD_BLKDEVS)	+= mtd_blkdevs.o
+ obj-$(CONFIG_MTD_BLOCK)		+= mtdblock.o
+ obj-$(CONFIG_MTD_BLOCK_RO)	+= mtdblock_ro.o
++obj-$(CONFIG_MTD_BLOCK_BBT_RO)	+= mtdblock_bbt_ro.o
+ obj-$(CONFIG_FTL)		+= ftl.o
+ obj-$(CONFIG_NFTL)		+= nftl.o
+ obj-$(CONFIG_INFTL)		+= inftl.o
+diff --git a/drivers/mtd/mtdblock_bbt_ro.c b/drivers/mtd/mtdblock_bbt_ro.c
+new file mode 100644
+index 000000000..0acce5362
+--- /dev/null
++++ b/drivers/mtd/mtdblock_bbt_ro.c
+@@ -0,0 +1,76 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Read-only block devices over MTD that skip bad eraseblocks: block i of
++ * mtdblock_bbt_roN is the i-th good eraseblock of mtdN. The boot loader and
++ * vendor kernel of the FiiO Snowsky Disc keep its root file system this way.
++ */
++
++#include <linux/math64.h>
++#include <linux/module.h>
++#include <linux/mtd/blktrans.h>
++#include <linux/mtd/mtd.h>
++#include <linux/slab.h>
++
++struct bbt_ro_dev {
++	struct mtd_blktrans_dev dev;
++	u32 ngood;
++	u32 good[];
++};
++
++static int bbt_ro_readsect(struct mtd_blktrans_dev *dev, unsigned long sect, char *buf)
++{
++	struct bbt_ro_dev *b = container_of(dev, struct bbt_ro_dev, dev);
++	struct mtd_info *mtd = dev->mtd;
++	size_t retlen;
++	u32 off;
++	u64 eb = div_u64_rem((u64)sect << 9, mtd->erasesize, &off);
++	int err;
++
++	if (eb >= b->ngood)
++		return 1;
++	err = mtd_read(mtd, (loff_t)b->good[eb] * mtd->erasesize + off, 512, &retlen, buf);
++	return err && !mtd_is_bitflip(err);
++}
++
++static void bbt_ro_add_mtd(struct mtd_blktrans_ops *tr, struct mtd_info *mtd)
++{
++	u32 blocks = mtd_div_by_eb(mtd->size, mtd), i;
++	struct bbt_ro_dev *b;
++
++	if (!blocks || mtd->erasesize % 512)
++		return;
++	b = kzalloc_flex(*b, good, blocks);
++	if (!b)
++		return;
++	for (i = 0; i < blocks; i++)
++		if (mtd_block_isbad(mtd, (loff_t)i * mtd->erasesize) <= 0)
++			b->good[b->ngood++] = i;
++
++	b->dev.mtd = mtd;
++	b->dev.devnum = mtd->index;
++	b->dev.size = div_u64((u64)b->ngood * mtd->erasesize, 512);
++	b->dev.tr = tr;
++	b->dev.readonly = 1;
++	if (add_mtd_blktrans_dev(&b->dev))
++		kfree(b);
++}
++
++static void bbt_ro_remove_dev(struct mtd_blktrans_dev *dev)
++{
++	del_mtd_blktrans_dev(dev);
++}
++
++static struct mtd_blktrans_ops bbt_ro_tr = {
++	.name		= "mtdblock_bbt_ro",
++	.part_bits	= 0,
++	.blksize	= 512,
++	.readsect	= bbt_ro_readsect,
++	.add_mtd	= bbt_ro_add_mtd,
++	.remove_dev	= bbt_ro_remove_dev,
++	.owner		= THIS_MODULE,
++};
++
++module_mtd_blktrans(bbt_ro_tr);
++
++MODULE_LICENSE("GPL");
++MODULE_DESCRIPTION("Read-only block devices over MTD that skip bad eraseblocks");

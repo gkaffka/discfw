@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Wed, 25 Nov 2026 19:42:26 +0100
+Subject: [PATCH] usb: dwc2: set the PHY to device mode for a peripheral-only
+ controller
+
+dwc2 never sets the PHY mode. The Ingenic X2000 transceiver comes out of
+its init configured for host use and the controller never sees VBUS, so
+a peripheral-only controller never connects.
+
+(cherry picked from commit acaf66726594c5ec3969c99984b4f1d0d82ae07b)
+---
+ drivers/usb/dwc2/platform.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/drivers/usb/dwc2/platform.c b/drivers/usb/dwc2/platform.c
+index 3df9b198d..f4542c073 100644
+--- a/drivers/usb/dwc2/platform.c
++++ b/drivers/usb/dwc2/platform.c
+@@ -490,6 +490,13 @@ static int dwc2_driver_probe(struct platform_device *dev)
+ 	if (retval)
+ 		goto error;
+ 
++	/* A transceiver set up for host or OTG by default may not see VBUS */
++	if (hsotg->phy && hsotg->dr_mode == USB_DR_MODE_PERIPHERAL) {
++		retval = phy_set_mode(hsotg->phy, PHY_MODE_USB_DEVICE);
++		if (retval)
++			goto error;
++	}
++
+ 	hsotg->need_phy_for_wake =
+ 		of_property_read_bool(dev->dev.of_node,
+ 				      "snps,need-phy-for-wake");

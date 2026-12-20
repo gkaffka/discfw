@@ -1,6 +1,7 @@
 #include "discsys.h"
 
 #include <disc/conn.h>
+#include <disc/paths.h>
 #include <disc/settings.h>
 #include <mpd/client.h>
 #include <errno.h>
@@ -98,6 +99,7 @@ static void snapshot(struct client *cl, const char *tag)
 	kv_int(&b, "btbat", sys.bt_bat);
 	kv_str(&b, "btcodec", sys.bt_codec);
 	kv_str(&b, "mode", mode_name());
+	kv_str(&b, "missing", disc_missing());
 	kv_int(&b, "usb", mode_usb());
 	kv_int(&b, "always", sys.mode_always);
 	kv_int(&b, "uacrate", sys.uac_rate);

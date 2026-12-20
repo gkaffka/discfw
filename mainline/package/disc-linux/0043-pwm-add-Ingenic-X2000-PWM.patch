@@ -1,0 +1,188 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Thu, 26 Nov 2026 02:40:34 +0100
+Subject: [PATCH] pwm: add Ingenic X2000 PWM
+
+16 channels, each a power-of-two prescaler and a 16-bit high and low
+count; a running channel latches a new waveform through UP.
+---
+ drivers/pwm/Kconfig             |   7 ++
+ drivers/pwm/Makefile            |   1 +
+ drivers/pwm/pwm-ingenic-x2000.c | 138 ++++++++++++++++++++++++++++++++
+ 3 files changed, 146 insertions(+)
+ create mode 100644 drivers/pwm/pwm-ingenic-x2000.c
+
+diff --git a/drivers/pwm/Kconfig b/drivers/pwm/Kconfig
+index 729776086..d2c5a4560 100644
+--- a/drivers/pwm/Kconfig
++++ b/drivers/pwm/Kconfig
+@@ -369,6 +369,13 @@ config PWM_IQS620A
+ 	  To compile this driver as a module, choose M here: the module will
+ 	  be called pwm-iqs620a.
+ 
++config PWM_INGENIC_X2000
++	tristate "Ingenic X2000 PWM support"
++	depends on MACH_INGENIC_SOC || COMPILE_TEST
++	depends on HAS_IOMEM
++	help
++	  The 16-channel PWM block of the Ingenic X2000.
++
+ config PWM_JZ4740
+ 	tristate "Ingenic JZ47xx PWM support"
+ 	depends on MACH_INGENIC || COMPILE_TEST
+diff --git a/drivers/pwm/Makefile b/drivers/pwm/Makefile
+index 5630a521a..5bd29497c 100644
+--- a/drivers/pwm/Makefile
++++ b/drivers/pwm/Makefile
+@@ -31,6 +31,7 @@ obj-$(CONFIG_PWM_IMX_TPM)	+= pwm-imx-tpm.o
+ obj-$(CONFIG_PWM_INTEL_LGM)	+= pwm-intel-lgm.o
+ obj-$(CONFIG_PWM_IPQ)		+= pwm-ipq.o
+ obj-$(CONFIG_PWM_IQS620A)	+= pwm-iqs620a.o
++obj-$(CONFIG_PWM_INGENIC_X2000)	+= pwm-ingenic-x2000.o
+ obj-$(CONFIG_PWM_JZ4740)	+= pwm-jz4740.o
+ obj-$(CONFIG_PWM_KEEMBAY)	+= pwm-keembay.o
+ obj-$(CONFIG_PWM_LOONGSON)	+= pwm-loongson.o
+diff --git a/drivers/pwm/pwm-ingenic-x2000.c b/drivers/pwm/pwm-ingenic-x2000.c
+new file mode 100644
+index 000000000..af54ebd4e
+--- /dev/null
++++ b/drivers/pwm/pwm-ingenic-x2000.c
+@@ -0,0 +1,138 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * The PWM block of the Ingenic X2000: 16 channels, each with a 4-bit power-of-two prescaler and a waveform of a
++ * 16-bit high and a 16-bit low count. A new waveform for a running channel is latched by UP.
++ */
++
++#include <linux/clk.h>
++#include <linux/io.h>
++#include <linux/iopoll.h>
++#include <linux/math64.h>
++#include <linux/module.h>
++#include <linux/platform_device.h>
++#include <linux/pwm.h>
++
++#define PWM_CCFG(ch)		(4 * ((ch) / 8))
++#define PWM_ENS			0x10
++#define PWM_ENC			0x14
++#define PWM_EN			0x18
++#define PWM_UP			0x20
++#define PWM_BUSY		0x24
++#define PWM_INITR		0x30
++#define PWM_WCFG(ch)		(0xb0 + 4 * (ch))
++#define PWM_DCR0		0x110
++#define PWM_OEN			0x300
++
++#define PWM_NUM			16
++#define PWM_PRESCALE_MAX	15
++#define PWM_COUNT_MAX		0xffff
++
++struct x2000_pwm {
++	void __iomem *base;
++	struct clk *clk;
++};
++
++static void x2000_pwm_update(struct x2000_pwm *p, u32 reg, u32 mask, u32 val)
++{
++	writel((readl(p->base + reg) & ~mask) | val, p->base + reg);
++}
++
++static int x2000_pwm_request(struct pwm_chip *chip, struct pwm_device *pwm)
++{
++	struct x2000_pwm *p = pwmchip_get_drvdata(chip);
++
++	return clk_prepare_enable(p->clk);
++}
++
++static void x2000_pwm_free(struct pwm_chip *chip, struct pwm_device *pwm)
++{
++	struct x2000_pwm *p = pwmchip_get_drvdata(chip);
++
++	writel(BIT(pwm->hwpwm), p->base + PWM_ENC);
++	clk_disable_unprepare(p->clk);
++}
++
++static int x2000_pwm_apply(struct pwm_chip *chip, struct pwm_device *pwm, const struct pwm_state *state)
++{
++	struct x2000_pwm *p = pwmchip_get_drvdata(chip);
++	unsigned int ch = pwm->hwpwm, prescale;
++	bool running = readl(p->base + PWM_EN) & BIT(ch);
++	u64 rate, period, high;
++	u32 busy;
++
++	if (!state->enabled) {
++		writel(BIT(ch), p->base + PWM_ENC);
++		return 0;
++	}
++
++	rate = clk_get_rate(p->clk);
++	for (prescale = 0; prescale <= PWM_PRESCALE_MAX; prescale++) {
++		period = mul_u64_u64_div_u64(state->period, rate >> prescale, NSEC_PER_SEC);
++		if (period <= PWM_COUNT_MAX)
++			break;
++	}
++	if (prescale > PWM_PRESCALE_MAX || period < 2)
++		return -EINVAL;
++	high = mul_u64_u64_div_u64(state->duty_cycle, rate >> prescale, NSEC_PER_SEC);
++	high = min(high, period);
++
++	x2000_pwm_update(p, PWM_CCFG(ch), 0xf << (4 * (ch % 8)), prescale << (4 * (ch % 8)));
++	x2000_pwm_update(p, PWM_INITR, BIT(ch) | BIT(ch + 16),
++			 state->polarity == PWM_POLARITY_NORMAL ? BIT(ch) : BIT(ch + 16));
++	writel(high << 16 | (period - high), p->base + PWM_WCFG(ch));
++	x2000_pwm_update(p, PWM_DCR0, BIT(ch), 0);
++	x2000_pwm_update(p, PWM_OEN, BIT(ch), BIT(ch));
++	if (running) {
++		writel(BIT(ch), p->base + PWM_UP);
++		readl_poll_timeout_atomic(p->base + PWM_BUSY, busy, !(busy & BIT(ch)), 1, 10000);
++	} else {
++		writel(BIT(ch), p->base + PWM_ENS);
++	}
++	return 0;
++}
++
++static const struct pwm_ops x2000_pwm_ops = {
++	.request = x2000_pwm_request,
++	.free = x2000_pwm_free,
++	.apply = x2000_pwm_apply,
++};
++
++static int x2000_pwm_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct pwm_chip *chip;
++	struct x2000_pwm *p;
++
++	chip = devm_pwmchip_alloc(dev, PWM_NUM, sizeof(*p));
++	if (IS_ERR(chip))
++		return PTR_ERR(chip);
++	p = pwmchip_get_drvdata(chip);
++
++	p->base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(p->base))
++		return PTR_ERR(p->base);
++	p->clk = devm_clk_get(dev, NULL);
++	if (IS_ERR(p->clk))
++		return dev_err_probe(dev, PTR_ERR(p->clk), "no clock\n");
++
++	chip->ops = &x2000_pwm_ops;
++	return devm_pwmchip_add(dev, chip);
++}
++
++static const struct of_device_id x2000_pwm_of_match[] = {
++	{ .compatible = "ingenic,x2000-pwm" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, x2000_pwm_of_match);
++
++static struct platform_driver x2000_pwm_driver = {
++	.driver = {
++		.name = "pwm-ingenic-x2000",
++		.of_match_table = x2000_pwm_of_match,
++	},
++	.probe = x2000_pwm_probe,
++};
++module_platform_driver(x2000_pwm_driver);
++
++MODULE_DESCRIPTION("Ingenic X2000 PWM");
++MODULE_LICENSE("GPL");

@@ -1,0 +1,275 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Wed, 25 Nov 2026 21:24:18 +0100
+Subject: [PATCH] MIPS: ingenic: Snowsky Disc: microSD, Wi-Fi and Bluetooth
+
+microSD on MSC2 (no card detect line, 3.3 V, high speed), the AP6212 (BCM43438)
+Wi-Fi on MSC1 SDIO with WL_REG_ON on PD1 and the 32 kHz LPO out of PE23, and its
+Bluetooth on UART0 at 3 Mbaud (shutdown PD20, host wake PD21, device wake PD22),
+as the stock soc_msc and bcmdhd parameters have them. The pin banks keep the
+voltages the boot loader sets: PA at 1.8 V, the PE MSC pins at 3.3 V.
+
+defconfig: MMC + dwcmshc, brcmfmac, hci_uart BCM, squashfs LZO for the discfw
+rootfs; the soft lockup panic option is a count now.
+---
+ .../boot/dts/ingenic/fiio-snowsky-disc.dts    | 80 +++++++++++++++++++
+ arch/mips/configs/snowsky_disc_defconfig      | 64 +++++++--------
+ 2 files changed, 112 insertions(+), 32 deletions(-)
+
+diff --git a/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts b/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts
+index e08cec02f..e7ee136f6 100644
+--- a/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts
++++ b/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts
+@@ -50,6 +50,13 @@ ramoops@8000 {
+ 			mem-type = <1>;
+ 		};
+ 	};
++
++	/* WL_REG_ON of the AP6212 */
++	wifi_pwrseq: wifi-pwrseq {
++		compatible = "mmc-pwrseq-simple";
++		reset-gpios = <&gpd 1 GPIO_ACTIVE_LOW>;
++		post-power-on-delay-ms = <200>;
++	};
+ };
+ 
+ &exclk {
+@@ -57,6 +64,14 @@ &exclk {
+ };
+ 
+ &pinctrl {
++	ingenic,gpa-microvolt = <1800000>;
++	ingenic,gpe-msc-microvolt = <3300000>;
++
++	pins_uart0: uart0 {
++		function = "uart0";
++		groups = "uart0-data", "uart0-hwflow";
++	};
++
+ 	pins_uart3: uart3 {
+ 		function = "uart3";
+ 		groups = "uart3-data-c";
+@@ -77,6 +92,22 @@ pins_i2c3: i2c3 {
+ 		groups = "i2c3-data-d";
+ 	};
+ 
++	pins_mmc1: mmc1 {
++		function = "mmc1";
++		groups = "mmc1-1bit", "mmc1-4bit";
++	};
++
++	pins_mmc2: mmc2 {
++		function = "mmc2";
++		groups = "mmc2-1bit", "mmc2-4bit";
++	};
++
++	/* PE23: the RTC's 32 kHz clock, the AP6212's LPO */
++	pins_clk32k: clk32k {
++		function = "clk32k";
++		groups = "clk32k";
++	};
++
+ 	pins_sfc: sfc {
+ 		function = "sfc";
+ 		groups = "sfc-clk-e", "sfc-ce-e", "sfc-data-if0-e";
+@@ -181,6 +212,55 @@ &i2c3 {
+ 	status = "okay";
+ };
+ 
++/* the AP6212's Wi-Fi half, on SDIO */
++&msc1 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&pins_mmc1>, <&pins_clk32k>;
++	bus-width = <4>;
++	max-frequency = <50000000>;
++	cap-sd-highspeed;
++	cap-sdio-irq;
++	non-removable;
++	keep-power-in-suspend;
++	mmc-pwrseq = <&wifi_pwrseq>;
++	#address-cells = <1>;
++	#size-cells = <0>;
++	status = "okay";
++
++	wifi@1 {
++		compatible = "brcm,bcm43430a1-fmac", "brcm,bcm4329-fmac";
++		reg = <1>;
++	};
++};
++
++/* microSD: no card detect line, and the bank stays at 3.3 V */
++&msc2 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&pins_mmc2>;
++	bus-width = <4>;
++	max-frequency = <50000000>;
++	cap-sd-highspeed;
++	broken-cd;
++	no-1-8-v;
++	status = "okay";
++};
++
++/* the AP6212's Bluetooth half */
++&uart0 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&pins_uart0>;
++	uart-has-rtscts;
++	status = "okay";
++
++	bluetooth {
++		compatible = "brcm,bcm43438-bt";
++		max-speed = <3000000>;
++		shutdown-gpios = <&gpd 20 GPIO_ACTIVE_HIGH>;
++		device-wakeup-gpios = <&gpd 22 GPIO_ACTIVE_HIGH>;
++		host-wakeup-gpios = <&gpd 21 GPIO_ACTIVE_HIGH>;
++	};
++};
++
+ /* the stock console, PC25/PC26; no pads for it are known */
+ &uart3 {
+ 	pinctrl-names = "default";
+diff --git a/arch/mips/configs/snowsky_disc_defconfig b/arch/mips/configs/snowsky_disc_defconfig
+index 179789c5a..ae4455c32 100644
+--- a/arch/mips/configs/snowsky_disc_defconfig
++++ b/arch/mips/configs/snowsky_disc_defconfig
+@@ -9,16 +9,19 @@ CONFIG_PSI=y
+ CONFIG_IKCONFIG=y
+ CONFIG_IKCONFIG_PROC=y
+ CONFIG_CGROUPS=y
++CONFIG_BLK_DEV_INITRD=y
++CONFIG_INITRAMFS_SOURCE="../os/board/disc-mainline/firstlight/initramfs.list"
+ CONFIG_EXPERT=y
+ # CONFIG_SGETMASK_SYSCALL is not set
+ CONFIG_BASE_SMALL=y
+ # CONFIG_AIO is not set
+ # CONFIG_IO_URING is not set
+ CONFIG_MACH_INGENIC_SOC=y
++CONFIG_X2000_SNOWSKY_DISC=y
++CONFIG_MIPS_EARLY_RAMCON=y
+ CONFIG_CPU_MIPS32_R5=y
+ CONFIG_ZBOOT_LOAD_ADDRESS=0xffffffff80f00000
+ CONFIG_SMP=y
+-CONFIG_NR_CPUS=2
+ CONFIG_PM=y
+ # CONFIG_SECCOMP is not set
+ # CONFIG_STACKPROTECTOR is not set
+@@ -44,13 +47,23 @@ CONFIG_IP_MULTICAST=y
+ # CONFIG_IPV6 is not set
+ CONFIG_NETWORK_PHY_TIMESTAMPING=y
+ # CONFIG_PCPU_DEV_REFCNT is not set
++CONFIG_BT=y
++CONFIG_BT_HCIUART=y
++CONFIG_BT_HCIUART_BCM=y
++CONFIG_CFG80211=y
+ CONFIG_RFKILL=y
+ CONFIG_DEVTMPFS=y
+ CONFIG_DEVTMPFS_MOUNT=y
+ # CONFIG_STANDALONE is not set
+ # CONFIG_PREVENT_FIRMWARE_BUILD is not set
+ # CONFIG_ALLOW_DEV_COREDUMP is not set
+-# CONFIG_BLK_DEV_BSG is not set
++CONFIG_MTD=y
++CONFIG_MTD_BLOCK_RO=y
++CONFIG_MTD_SPI_NAND=y
++CONFIG_MTD_UBI=y
++CONFIG_MD=y
++CONFIG_BLK_DEV_DM=y
++CONFIG_DM_VERITY=y
+ CONFIG_NETDEVICES=y
+ CONFIG_VETH=y
+ # CONFIG_ETHERNET is not set
+@@ -58,6 +71,7 @@ CONFIG_PHYLIB=y
+ # CONFIG_WLAN_VENDOR_ADMTEK is not set
+ # CONFIG_WLAN_VENDOR_ATH is not set
+ # CONFIG_WLAN_VENDOR_ATMEL is not set
++CONFIG_BRCMFMAC=y
+ # CONFIG_WLAN_VENDOR_INTEL is not set
+ # CONFIG_WLAN_VENDOR_INTERSIL is not set
+ # CONFIG_WLAN_VENDOR_MARVELL is not set
+@@ -91,6 +105,8 @@ CONFIG_HW_RANDOM=y
+ CONFIG_I2C=y
+ CONFIG_I2C_CHARDEV=y
+ CONFIG_I2C_JZ4780=y
++CONFIG_SPI=y
++CONFIG_SPI_INGENIC_SFC=y
+ CONFIG_GPIO_SYSFS=y
+ # CONFIG_HWMON is not set
+ CONFIG_WATCHDOG=y
+@@ -100,6 +116,15 @@ CONFIG_JZ4740_WDT=y
+ CONFIG_REGULATOR=y
+ CONFIG_REGULATOR_FIXED_VOLTAGE=y
+ CONFIG_USB_DWC2=y
++CONFIG_USB_GADGET=y
++CONFIG_U_SERIAL_CONSOLE=y
++CONFIG_USB_CONFIGFS=y
++CONFIG_USB_CONFIGFS_SERIAL=y
++CONFIG_USB_CONFIGFS_ACM=y
++CONFIG_MMC=y
++CONFIG_MMC_SDHCI=y
++CONFIG_MMC_SDHCI_PLTFM=y
++CONFIG_MMC_SDHCI_OF_DWCMSHC=y
+ CONFIG_RTC_CLASS=y
+ # CONFIG_RTC_NVMEM is not set
+ CONFIG_RTC_DRV_JZ4740=y
+@@ -120,7 +145,9 @@ CONFIG_PROC_KCORE=y
+ # CONFIG_PROC_PAGE_MONITOR is not set
+ CONFIG_TMPFS=y
+ CONFIG_TMPFS_POSIX_ACL=y
++CONFIG_UBIFS_FS=y
+ CONFIG_SQUASHFS=y
++CONFIG_SQUASHFS_LZO=y
+ CONFIG_SQUASHFS_XZ=y
+ CONFIG_SQUASHFS_ZSTD=y
+ CONFIG_PSTORE=y
+@@ -137,7 +164,6 @@ CONFIG_INIT_STACK_NONE=y
+ CONFIG_CRYPTO_NULL=y
+ CONFIG_CRYPTO_SEQIV=y
+ CONFIG_CRYPTO_CRC32C=y
+-CONFIG_CRYPTO_LZO=y
+ CONFIG_CRYPTO_LZ4=y
+ CONFIG_PRINTK_TIME=y
+ # CONFIG_DEBUG_MISC is not set
+@@ -146,40 +172,14 @@ CONFIG_FRAME_WARN=1024
+ CONFIG_MAGIC_SYSRQ=y
+ CONFIG_DEBUG_FS=y
+ CONFIG_PANIC_ON_OOPS=y
+-CONFIG_BOOTPARAM_SOFTLOCKUP_PANIC=y
++CONFIG_PANIC_TIMEOUT=2
++CONFIG_BOOTPARAM_SOFTLOCKUP_PANIC=1
+ CONFIG_HARDLOCKUP_DETECTOR=y
+ CONFIG_BOOTPARAM_HARDLOCKUP_PANIC=y
+ CONFIG_WQ_WATCHDOG=y
+ CONFIG_SCHEDSTATS=y
+ # CONFIG_RCU_TRACE is not set
+ # CONFIG_FTRACE is not set
+-# CONFIG_RUNTIME_TESTING_MENU is not set
+-CONFIG_X2000_SNOWSKY_DISC=y
+-CONFIG_HZ_250=y
+-CONFIG_BLK_DEV_INITRD=y
+-CONFIG_INITRAMFS_SOURCE="../os/board/disc-mainline/firstlight/initramfs.list"
+-CONFIG_SERIAL_EARLYCON=y
+-CONFIG_MIPS_EARLY_RAMCON=y
+-CONFIG_USB_SUPPORT=y
+-CONFIG_USB_GADGET=y
+-CONFIG_USB_DWC2=y
+-CONFIG_USB_DWC2_PERIPHERAL=y
+-CONFIG_USB_CONFIGFS=y
+-CONFIG_USB_CONFIGFS_SERIAL=y
+-CONFIG_USB_CONFIGFS_ACM=y
+-CONFIG_U_SERIAL_CONSOLE=y
+-CONFIG_CONFIGFS_FS=y
+-CONFIG_PANIC_TIMEOUT=2
+ CONFIG_CMDLINE_BOOL=y
+ CONFIG_CMDLINE="earlycon=ramcon keep_bootcon nosmp loglevel=8 watchdog.open_timeout=45 console=ttyS3,115200 console=ttyGS0,115200"
+-CONFIG_MTD=y
+-CONFIG_MTD_BLOCK_RO=y
+-CONFIG_MTD_SPI_NAND=y
+-CONFIG_SPI=y
+-CONFIG_SPI_MEM=y
+-CONFIG_SPI_INGENIC_SFC=y
+-CONFIG_MTD_UBI=y
+-CONFIG_UBIFS_FS=y
+-CONFIG_MD=y
+-CONFIG_BLK_DEV_DM=y
+-CONFIG_DM_VERITY=y
++# CONFIG_RUNTIME_TESTING_MENU is not set

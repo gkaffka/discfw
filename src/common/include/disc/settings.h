@@ -18,6 +18,7 @@ struct set_def {
 	const char *label;
 	const char *unit;
 	const char *needs;
+	const char *cap;
 };
 
 extern const struct set_def set_defs[];
@@ -39,6 +40,7 @@ const char *set_profile(bool powered);
 int set_profile_int(bool powered, const char *field);
 bool set_get_bool(const char *key);
 bool set_needs_met(const struct set_def *d);
+bool set_available(const struct set_def *d);
 int set_get_enum(const char *key);
 int set_put(const char *key, const char *val);
 bool set_is_default(const char *key);

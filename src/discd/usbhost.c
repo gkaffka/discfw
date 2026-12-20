@@ -87,7 +87,7 @@ static void set_role(const char *role)
 {
 	char cur[16];
 
-	if (read_line(ROLE, cur, sizeof(cur)) && !strcmp(cur, role))
+	if (!read_line(ROLE, cur, sizeof(cur)) || !strcmp(cur, role))
 		return;
 	if (write_str(ROLE, role))
 		syslog(LOG_ERR, "usb role %s: %m", role);

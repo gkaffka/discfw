@@ -1,0 +1,187 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Wed, 25 Nov 2026 22:27:05 +0100
+Subject: [PATCH] ASoC: cs43130: a dual-mono CS43131 pair without an interrupt
+ line
+
+- the input clock of the PLL from a "mclk" clock (the crystal)
+- cirrus,mono-channel: both ASP channels take one LRCK phase (bit 3 of the
+  channel size/enable register), the output stage and the undocumented page
+  0x18 as the vendor mono mode sets them, LRCK 50/50
+- a consumer with no SCLK given derives it from the physical sample width
+- without an interrupt line there is no jack detection, so the codec idles in
+  BIAS_OFF and runtime suspend cuts its supplies and asserts reset
+---
+ sound/soc/codecs/cs43130.c | 62 ++++++++++++++++++++++++++++++++++++++
+ sound/soc/codecs/cs43130.h |  3 ++
+ 2 files changed, 65 insertions(+)
+
+diff --git a/sound/soc/codecs/cs43130.c b/sound/soc/codecs/cs43130.c
+index 5ecd5571d..c685cda94 100644
+--- a/sound/soc/codecs/cs43130.c
++++ b/sound/soc/codecs/cs43130.c
+@@ -7,6 +7,7 @@
+  * Authors: Li Xu <li.xu@cirrus.com>
+  */
+ #include <linux/cleanup.h>
++#include <linux/clk.h>
+ #include <linux/module.h>
+ #include <linux/moduleparam.h>
+ #include <linux/kernel.h>
+@@ -282,6 +283,19 @@ static int cs43130_pll_config(struct snd_soc_component *component)
+ 	return 0;
+ }
+ 
++static const struct reg_sequence cs43131_mono_seq[] = {
++	{ CS43130_DXD1, 0x99 },
++	{ 0x180009, 0x2f }, { 0x18000a, 0xb4 }, { 0x18000b, 0x25 }, { 0x18000c, 0x80 },
++	{ 0x18000f, 0x09 }, { 0x180010, 0xfb },
++	{ 0x180019, 0x2f }, { 0x18001a, 0xb4 }, { 0x18001b, 0x25 }, { 0x18001c, 0x80 },
++	{ 0x18001f, 0x93 }, { 0x180020, 0xfd },
++	{ 0x180029, 0x2f }, { 0x18002a, 0xb4 }, { 0x18002b, 0x25 }, { 0x18002c, 0x80 },
++	{ 0x18002f, 0x7c }, { 0x180030, 0xfd },
++	{ 0x180039, 0x2f }, { 0x18003a, 0xb4 }, { 0x18003b, 0x25 }, { 0x18003c, 0x80 },
++	{ 0x18003f, 0x41 }, { 0x180040, 0xfe },
++	{ CS43130_DXD1, 0 },
++};
++
+ static int cs43130_set_pll(struct snd_soc_component *component, int pll_id, int source,
+ 			   unsigned int freq_in, unsigned int freq_out)
+ {
+@@ -654,9 +668,13 @@ static int cs43130_set_sp_fmt(int dai_id, unsigned int bitwidth_sclk,
+ 	frm_size = bitwidth_sclk * params_channels(params);
+ 	loc_ch1 = 0;
+ 	loc_ch2 = bitwidth_sclk * (params_channels(params) - 1);
++	if (cs43130->mono_ch >= 0)
++		loc_ch1 = loc_ch2 = 0;
+ 
+ 	frm_data = frm_delay & CS43130_SP_FSD_MASK;
+ 	frm_data |= (frm_phase << CS43130_SP_STP_SHIFT) & CS43130_SP_STP_MASK;
++	if (cs43130->mono_ch >= 0)
++		frm_data |= CS43130_SP_5050_MASK;
+ 
+ 	clk_data = lrck_edge & CS43130_SP_LCPOL_IN_MASK;
+ 	clk_data |= (lrck_edge << CS43130_SP_LCPOL_OUT_SHIFT) &
+@@ -690,6 +708,12 @@ static int cs43130_set_sp_fmt(int dai_id, unsigned int bitwidth_sclk,
+ 			CS43130_CH_EN_MASK, 1 << CS43130_CH_EN_SHIFT);
+ 		regmap_update_bits(cs43130->regmap, CS43130_ASP_CH_2_SZ_EN,
+ 			CS43130_CH_EN_MASK, 1 << CS43130_CH_EN_SHIFT);
++		if (cs43130->mono_ch >= 0) {
++			regmap_update_bits(cs43130->regmap, CS43130_ASP_CH_1_SZ_EN,
++					   CS43130_CH_PHASE, cs43130->mono_ch ? CS43130_CH_PHASE : 0);
++			regmap_update_bits(cs43130->regmap, CS43130_ASP_CH_2_SZ_EN,
++					   CS43130_CH_PHASE, cs43130->mono_ch ? CS43130_CH_PHASE : 0);
++		}
+ 		regmap_write(cs43130->regmap, CS43130_ASP_CLOCK_CONF, clk_data);
+ 		break;
+ 	case CS43130_XSP_DOP_DAI:
+@@ -832,6 +856,10 @@ static int cs43130_dsd_hw_params(struct snd_pcm_substream *substream,
+ 				cs43130_change_clksrc(component, CS43130_MCLK_SRC_EXT);
+ 			else
+ 				cs43130_change_clksrc(component, CS43130_MCLK_SRC_PLL);
++
++			if (cs43130->mono_ch >= 0)
++				regmap_multi_reg_write_bypassed(cs43130->regmap, cs43131_mono_seq,
++								ARRAY_SIZE(cs43131_mono_seq));
+ 		}
+ 
+ 		cs43130->clk_req++;
+@@ -895,6 +923,10 @@ static int cs43130_hw_params(struct snd_pcm_substream *substream,
+ 				cs43130_change_clksrc(component, CS43130_MCLK_SRC_EXT);
+ 			else
+ 				cs43130_change_clksrc(component, CS43130_MCLK_SRC_PLL);
++
++			if (cs43130->mono_ch >= 0)
++				regmap_multi_reg_write_bypassed(cs43130->regmap, cs43131_mono_seq,
++								ARRAY_SIZE(cs43131_mono_seq));
+ 		}
+ 
+ 		cs43130->clk_req++;
+@@ -956,6 +988,10 @@ static int cs43130_hw_params(struct snd_pcm_substream *substream,
+ 		/* Calculate SCLK in master mode if unassigned */
+ 		sclk = params_rate(params) * bitwidth_dai *
+ 		       params_channels(params);
++	else if (!sclk)
++		/* a consumer of a provider that clocks every sample in a full slot */
++		sclk = params_rate(params) * params_physical_width(params) *
++		       params_channels(params);
+ 
+ 	if (!sclk) {
+ 		/* at this point, SCLK must be set */
+@@ -2364,6 +2400,10 @@ static int cs43130_probe(struct snd_soc_component *component)
+ 
+ 	cs43130->component = component;
+ 
++	/* with no interrupt there is no jack detection to keep it powered for */
++	if (!cs43130->has_irq_line)
++		snd_soc_dapm_set_idle_bias(snd_soc_component_to_dapm(component), false);
++
+ 	if (cs43130->xtal_ibias != CS43130_XTAL_UNUSED) {
+ 		regmap_update_bits(cs43130->regmap, CS43130_CRYSTAL_SET,
+ 				   CS43130_XTAL_IBIAS_MASK,
+@@ -2460,8 +2500,21 @@ static const u16 cs43130_dc_threshold[CS43130_DC_THRESHOLD] = {
+ static int cs43130_handle_device_data(struct cs43130_private *cs43130)
+ {
+ 	unsigned int val;
++	struct clk *clk;
+ 	int i;
+ 
++	if (!device_property_read_u32(cs43130->dev, "cirrus,mono-channel", &val)) {
++		if (val > 1)
++			return dev_err_probe(cs43130->dev, -EINVAL, "Invalid cirrus,mono-channel %u\n", val);
++		cs43130->mono_ch = val;
++	}
++
++	clk = devm_clk_get_optional(cs43130->dev, "mclk");
++	if (IS_ERR(clk))
++		return dev_err_probe(cs43130->dev, PTR_ERR(clk), "Failed to get mclk\n");
++	if (clk)
++		cs43130->mclk = clk_get_rate(clk);
++
+ 	if (device_property_read_u32(cs43130->dev, "cirrus,xtal-ibias", &val) < 0) {
+ 		/* Crystal is unused. System clock is used for external MCLK */
+ 		cs43130->xtal_ibias = CS43130_XTAL_UNUSED;
+@@ -2525,6 +2578,7 @@ static int cs43130_i2c_probe(struct i2c_client *client)
+ 		return ret;
+ 	}
+ 
++	cs43130->mono_ch = -1;
+ 	if (dev_fwnode(cs43130->dev)) {
+ 		ret = cs43130_handle_device_data(cs43130);
+ 		if (ret != 0)
+@@ -2592,6 +2646,14 @@ static int cs43130_i2c_probe(struct i2c_client *client)
+ 		 "Cirrus Logic CS43130 (%x), Revision: %02X\n", devid,
+ 		 reg & 0xFF);
+ 
++	/* the output stage as the vendor's mono (balanced) setup leaves it */
++	if (cs43130->mono_ch >= 0) {
++		regmap_write(cs43130->regmap, CS43130_CLASS_H_CTL, 0x0b);
++		regmap_write(cs43130->regmap, CS43130_PCM_PATH_CTL_2, 0x0b);
++		regmap_update_bits(cs43130->regmap, CS43130_PCM_PATH_CTL_1, 0x04, 0x04);
++		regmap_update_bits(cs43130->regmap, CS43130_HP_OUT_CTL_1, 0x01, 0x01);
++	}
++
+ 	mutex_init(&cs43130->clk_mutex);
+ 
+ 	init_completion(&cs43130->xtal_rdy);
+diff --git a/sound/soc/codecs/cs43130.h b/sound/soc/codecs/cs43130.h
+index dbdb5b262..2be5a1094 100644
+--- a/sound/soc/codecs/cs43130.h
++++ b/sound/soc/codecs/cs43130.h
+@@ -132,6 +132,8 @@
+ #define CS43130_CH_BITSIZE_MASK		0x03
+ #define CS43130_CH_EN_MASK		0x04
+ #define CS43130_CH_EN_SHIFT		2
++/* the LRCK phase a channel is in; its location counts from there */
++#define CS43130_CH_PHASE		0x08
+ #define CS43130_ASP_BITSIZE_MASK	0x03
+ #define CS43130_XSP_BITSIZE_MASK	0x0C
+ #define CS43130_XSP_BITSIZE_SHIFT	2
+@@ -508,6 +510,7 @@ struct	cs43130_private {
+ 	struct gpio_desc		*reset_gpio;
+ 	unsigned int			dev_id; /* codec device ID */
+ 	int				xtal_ibias;
++	int				mono_ch;
+ 	bool				has_irq_line;
+ 
+ 	/* shared by both DAIs */

@@ -1,0 +1,43 @@
+#!/bin/sh
+# Kernel dev loop: build the dev tree (kernel-tree; DISC_KTREE, default ../linux) into DISC_KBUILD (../linux-build),
+# reboot the player into the stock kernel's rescue shell, jump into the build from there (discjump, no flashing), wait
+# for USB. The initramfs carries the current rootfs overlay and changed binaries over the flashed rootfs.
+# Usage: disc-ml [--no-build] [WDT_TICKS]
+set -e
+cd "$(dirname "$0")/../.."
+OS=$PWD
+K=${DISC_KTREE:-$OS/../linux}
+B=${DISC_KBUILD:-$OS/../linux-build}
+TTY=/dev/serial/by-id/usb-discfw_discfw_Serial_discfw-if00
+export PATH=$OS/output-mainline/host/bin:$PATH
+if [ "$1" = --no-build ]; then shift; else
+	make -C "$K" O="$B" ARCH=mips CROSS_COMPILE=mipsel-linux- snowsky_disc_defconfig > /dev/null
+	mainline/mkinitramfs.sh --dev "$B/initramfs" "$OS/output-mainline/target" > "$B/initramfs.list"
+	"$K/scripts/config" --file "$B/.config" --set-str INITRAMFS_SOURCE "$B/initramfs.list"
+	make -C "$K" O="$B" ARCH=mips CROSS_COMPILE=mipsel-linux- olddefconfig > /dev/null
+	make -C "$K" O="$B" ARCH=mips CROSS_COMPILE=mipsel-linux- -j"$(nproc)" vmlinux > "$B/build.log" 2>&1 || { grep -E 'error|Error' "$B/build.log" | head; exit 1; }
+fi
+mipsel-linux-objcopy -O binary -R .reginfo -R .notes -R .note -R .comment -R .mdebug -R .note.gnu.build-id -R .MIPS.abiflags "$B/vmlinux" "$B/vmlinux.bin"
+entry=$(readelf -h "$B/vmlinux" | sed -n 's/.*Entry point address: *//p')
+D=$(mktemp -d)
+trap 'rm -rf "$D"' EXIT
+cp "$B/vmlinux.bin" "$D/"
+printf 'seg /tmp/dj/vmlinux.bin 0x00100000\nentry %s\na0 0\na1 0\na2 0\na3 0\nwdt %s\n' "$entry" "${1:-640}" > "$D/conf"
+SSH="ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 root@${DISC_HOST:-snowsky-disk-9150.local}"
+if [ "$(timeout 15 scripts/disc-sh 'uname -r' | sed -n 2p)" != 4.4.94 ]; then
+	echo "rebooting the player into the rescue shell first"
+	REBOOT="mkdir -p /usr/data/discfw/boot && touch /usr/data/discfw/boot/rescue && sync && setsid sh -c 'sleep 1; busybox reboot -f' < /dev/null > /dev/null 2>&1 & echo ok"
+	timeout 15 scripts/disc-sh "$REBOOT" | grep -qx ok || timeout 15 $SSH "$REBOOT" > /dev/null
+	t0=$(date +%s)
+	while [ -e $TTY ] && [ $(($(date +%s) - t0)) -lt 30 ]; do sleep 0.5; done
+	while [ ! -e $TTY ] && [ $(($(date +%s) - t0)) -lt 90 ]; do sleep 1; done
+	sleep 3
+	[ "$(scripts/disc-sh 'uname -r' | sed -n 2p)" = 4.4.94 ] || { echo "player did not come back into the rescue shell"; exit 1; }
+fi
+mainline/scripts/disc-kexec "$D" | tail -1
+t0=$(date +%s)
+while [ -e $TTY ] && [ $(($(date +%s) - t0)) -lt 30 ]; do sleep 0.5; done
+while [ ! -e $TTY ] && [ $(($(date +%s) - t0)) -lt 120 ]; do sleep 1; done
+[ -e $TTY ] || { echo "no USB after 120 s"; exit 1; }
+sleep 2
+echo "USB back after $(($(date +%s) - t0)) s: $(scripts/disc-sh 'uname -r' | sed -n 2p)"

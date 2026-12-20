@@ -1,0 +1,23 @@
+#!/bin/sh
+# Linux 7.4 only (an image with it also boots FiiO's kernel when the hop falls back to it).
+# Features this kernel lacks go to /run/discfw.missing. The DACs are PCM 0 of the ASoC card, and the codec driver powers
+# them down 5 s after a stream. usbpower binds the gadget only while USB power is present. A system that has run for
+# 30 s, or that shuts down in order, is a good boot for the hop.
+. /usr/lib/discfw/kernel.sh
+[ "$KERNEL" = mainline ] || exit 0
+R=/usr/libexec/discfw/respawn
+good() { rm -f /usr/data/discfw/boot/linux-trying /usr/data/discfw/boot/linux-failed; sync; }
+case "$1" in
+start)
+	echo spdif usbhost storage usbdac > /run/discfw.missing
+	sed 's/"hw:0,3"/"hw:0,0"/' /etc/asound.conf > /run/asound.conf && mount --bind /run/asound.conf /etc/asound.conf
+	for f in /sys/bus/i2c/drivers/cs43130/*/power/autosuspend_delay_ms; do [ -e "$f" ] && echo 5000 > "$f"; done
+	echo 0 > /proc/sys/kernel/sched_util_clamp_min_rt_default
+	$R /run/usbpower.respawn /usr/lib/discfw/kernel/usbpower > /dev/null 2>&1 &
+	(sleep 30; good) > /dev/null 2>&1 &
+	;;
+stop)
+	good
+	$R -s /run/usbpower.respawn usbpower
+	;;
+esac

@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Sat, 19 Dec 2026 21:02:39 +0100
+Subject: [PATCH] MIPS: ingenic: Snowsky Disc: rootfs writable, the vendor RTC
+ marker, the gauge's sense resistor
+
+rootfs is writable as on the vendor kernel, so the running system can update its own image around bad blocks. The RTC keeps the vendor kernel's scratchpad value, so both kernels share the clock. The CW2217 measures current across a 2 mOhm resistor.
+---
+ arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts | 12 ++++++++----
+ 1 file changed, 8 insertions(+), 4 deletions(-)
+
+diff --git a/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts b/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts
+index a46c7fa69..f0b7f8e2f 100644
+--- a/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts
++++ b/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts
+@@ -277,9 +277,9 @@ pins_sfc: sfc {
+ };
+ 
+ /*
+- * 256 MiB of SPI-NAND, laid out as the stock firmware has it. Only userdata
+- * (UBI) is writable: the boot loader reads kernel or kernel2 as "ota" says,
+- * and rootfs is a squashfs written around bad blocks.
++ * 256 MiB of SPI-NAND, laid out as the stock firmware has it. Only rootfs (a
++ * squashfs written around bad blocks, mtdblock_bbt_ro2) and userdata (UBI)
++ * are writable: the boot loader reads kernel or kernel2 as "ota" says.
+  */
+ &sfc {
+ 	pinctrl-names = "default";
+@@ -313,7 +313,6 @@ partition@200000 {
+ 			partition@a00000 {
+ 				label = "rootfs";
+ 				reg = <0x00a00000 0x08000000>;
+-				read-only;
+ 			};
+ 
+ 			partition@8a00000 {
+@@ -375,6 +374,7 @@ &i2c2 {
+ 	fuel-gauge@64 {
+ 		compatible = "cellwise,cw2217";
+ 		reg = <0x64>;
++		cellwise,rsense-micro-ohms = <2000>;
+ 	};
+ };
+ 
+@@ -577,3 +577,7 @@ &otg {
+ 	dr_mode = "peripheral";
+ 	status = "okay";
+ };
++
++&rtc {
++	ingenic,scratchpad-magic = <0x52544356>;
++};

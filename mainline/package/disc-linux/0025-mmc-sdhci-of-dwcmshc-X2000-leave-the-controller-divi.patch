@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Wed, 25 Nov 2026 21:24:18 +0100
+Subject: [PATCH] mmc: sdhci-of-dwcmshc: X2000: leave the controller divider at
+ 0
+
+It has no effect: the stock kernel programs it to 4 and reads the same 5.8 MiB/s
+from the same card as this driver does with it at 0. Writing 0 also drops the
+"command interrupt even though no command operation was in progress" register
+dump at the first card clock change.
+---
+ drivers/mmc/host/sdhci-of-dwcmshc.c | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/mmc/host/sdhci-of-dwcmshc.c b/drivers/mmc/host/sdhci-of-dwcmshc.c
+index baf1dba30..99b5b08ae 100644
+--- a/drivers/mmc/host/sdhci-of-dwcmshc.c
++++ b/drivers/mmc/host/sdhci-of-dwcmshc.c
+@@ -2014,8 +2014,8 @@ static int dwcmshc_k230_init(struct device *dev, struct sdhci_host *host,
+ 
+ /*
+  * Ingenic X2000. The card clock is the one the SoC's clock unit makes for the
+- * host (register MSCnCDR there): the controller's own divider is written as
+- * everywhere else and has no effect. The clock unit cannot divide its PLL
++ * host (register MSCnCDR there): the controller's own divider has no effect
++ * and is left at 0. The clock unit cannot divide its PLL
+  * down to the 400 kHz of the card identification, so the 24 MHz crystal is
+  * the source for that and the PLL for everything faster.
+  *
+@@ -2067,9 +2067,9 @@ static void dwcmshc_x2000_set_clock(struct sdhci_host *host, unsigned int clock)
+ 		dev_err(mmc_dev(host->mmc),
+ 			"failed to set the card clock to %u Hz: %d\n", clock, err);
+ 
+-	sdhci_set_clock(host, clock);
++	sdhci_writew(host, 0, SDHCI_CLOCK_CONTROL);
++	sdhci_enable_clk(host, 0);
+ 
+-	/* What the card gets is the clock unit's rate, not the divider's */
+ 	host->mmc->actual_clock = clk_get_rate(pltfm_host->clk);
+ }
+ 

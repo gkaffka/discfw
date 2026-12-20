@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""After a discjump run: wait for discfw, print discjump breadcrumbs (phys 0x7000), the early RAM console (0x2000)
+and any ramoops log (0x8000-0xffff).
+
+disc-klog [--no-wait]
+"""
+import os
+import struct
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TTY = os.environ.get("DISC_TTY", "/dev/serial/by-id/usb-discfw_discfw_Serial_discfw-if00")
+STAGES = {0xD15C0001: "stub entered", 0xD15C0002: "caches purged", 0xD15C0003: "copied",
+          0xD15C0004: "verified", 0xD15C0005: "jumped", 0xD15CBAD0: "VERIFY FAILED"}
+
+
+def sh(cmd):
+    return subprocess.run([os.path.join(HERE, "..", "..", "scripts", "disc-sh"), cmd], capture_output=True, text=True, timeout=120).stdout
+
+
+def main():
+    if "--no-wait" not in sys.argv:
+        end = time.time() + 120
+        while not os.path.exists(TTY):
+            if time.time() > end:
+                sys.exit("player did not come back within 120 s")
+            time.sleep(1)
+        time.sleep(3)
+    out = sh("dd if=/dev/mem bs=4096 skip=2 count=14 2>/dev/null | od -An -v -tx4")
+    words = [int(w, 16) for w in out.split() if len(w) == 8 and all(c in "0123456789abcdef" for c in w)]
+    if len(words) < 14 * 1024:
+        sys.exit("could not read /dev/mem:\n" + out[:500])
+    ring = struct.pack("<%dI" % (4 * 1024), *words[:4 * 1024])
+    words = words[5 * 1024:]
+    cr = words[:1024]
+    print("stage   %08x %s" % (cr[0], STAGES.get(cr[0], "(none: no jump since power-on?)")))
+    print("sums    " + " ".join("%08x" % w for w in cr[4:12]))
+    print("payload " + " ".join("%08x" % w for w in cr[16:24]))
+    print("module  init on %08x, other cpu flag %08x" % (cr[1], cr[2]))
+    print("cpus    parked=%08x %08x mailbox=%08x %08x" % (cr[1016], cr[1017], cr[1020], cr[1021]))
+    magic, pos, wraps, size = struct.unpack_from("<4I", ring)
+    if magic == 0x4E4F4352 and size <= len(ring) - 16 and pos < size:
+        buf = ring[16:16 + size]
+        log = buf[pos:] + buf[:pos] if wraps else buf[:pos]
+        print("--- ramcon (%d bytes, %d wraps)" % (pos, wraps))
+        print(log.decode("utf-8", "replace"))
+    raw = struct.pack("<%dI" % (8 * 1024), *words[1024:])
+    i = raw.find(b"DBGC")
+    while i >= 0:
+        start, size = struct.unpack_from("<II", raw, i + 4)
+        data = raw[i + 12:]
+        if size <= len(data):
+            log = data[start:size] + data[:start] if start < size else data[:size]
+            print("--- ramoops @%#x (%d bytes)" % (0x8000 + i, size))
+            print(log.decode("utf-8", "replace").rstrip("\0"))
+        i = raw.find(b"DBGC", i + 4)
+
+
+main()

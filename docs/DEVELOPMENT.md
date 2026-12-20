@@ -5,7 +5,7 @@ This page tells how to build discfw and how to change it. To install a ready ima
 ## Source layout
 
 ```
-Makefile                  downloads and patches Buildroot, then runs it (output in output/)
+Makefile                  downloads and patches Buildroot, then runs it (output in output/, with MAINLINE=1 in output-mainline/)
 configs/disc_defconfig    the Buildroot configuration
 package/                  our Buildroot packages: libdisc, discd, discsys, discui, discrtp, lvgl, libldac, font-droid-fallback
 src/common/               libdisc: settings, key/value protocol, paths, text helpers, EQ, MPD database reader, unit tests
@@ -19,6 +19,7 @@ patches/packages/         patches for Buildroot packages (MPD, mdnsd, gesftpserv
 scripts/                  PC tools: USB shell, test without flashing, PC build and tests
 scripts/device/           test scripts, installed on the player in /usr/libexec/discfw-test/
 test/                     PC UI tests (pytest): harness, scenario tests, crawler, monkey
+mainline/                 second BR2_EXTERNAL for make MAINLINE=1: Linux 7.4 (disc-linux), discjump, radio firmware, kernel dev scripts (MAINLINE.md)
 docker/Dockerfile         build image for scripts/docker-build
 docker/hosttest.Dockerfile  PC test image for scripts/host-test --container
 docs/                     this documentation
@@ -86,10 +87,11 @@ Details:
 - `make br-<target>` runs any Buildroot target, for example `make br-discui-rebuild`, `make br-menuconfig`, `make br-legal-info`. `make menuconfig` and `make savedefconfig` also work.
 - Buildroot does not track dependencies. If the configure options of a package change, run `make br-<pkg>-dirclean` before the rebuild.
 - ccache is on. The cache is `~/.buildroot-ccache`, and the container uses the same cache.
-- `board/disc/check-abi.sh` makes the build fail if an ELF file is not NaN2008 + FP64. `post-build.sh` makes the build fail if the image contains a `.ko` file or a radio firmware file.
+- `board/disc/check-abi.sh` makes the build fail if an ELF file is not NaN2008 + FP64. `post-build.sh` makes the build fail if the image contains a `.ko` file or a radio firmware file. The exceptions are the files of the Linux 7.4 build: `/usr/lib/discfw/kernel/` and the Cypress Wi-Fi firmware from linux-firmware.
 - `board/disc/post-image.sh` makes the build fail if `rootfs.squashfs` is larger than 96 MiB. It also writes `sha256sums.txt`.
 - `make flasher` builds the flasher app (`flasher-app/target/release/discfw-flasher`, Rust 1.95 or newer).
 - `make flash-full` and `make flash-update` build, then run `discfw-flasher install` or `discfw-flasher update` with `rootfs.squashfs`. They use the flasher from `make flasher` if it exists, else `discfw-flasher` from `PATH`. To use another flasher, set `FLASHER`.
+- `make MAINLINE=1` (also with any target above) builds the image with Linux 7.4 into `output-mainline/`: the same rootfs plus `/usr/lib/discfw/kernel/` ([MAINLINE.md](MAINLINE.md)). `scripts/docker-build` passes `MAINLINE` on.
 
 ### Forks
 
@@ -132,7 +134,7 @@ scripts/docker-build
 
 The script runs `make` in a Debian 12 container as your user. It mounts the checkout at the same path in the container. If you give arguments, it runs that command, for example `scripts/docker-build make br-discui-rebuild`. `dl/` and `output/` stay on the PC. If Podman is installed, the script uses Podman. `DISC_ENGINE=docker` selects Docker.
 
-A PC build and a container build cannot use the same `output/`. To change from one to the other, run `rm -rf output`.
+A PC build and a container build cannot use the same `output/` (or `output-mainline/`). To change from one to the other, run `rm -rf output`.
 
 ### Builds on GitHub
 
@@ -141,6 +143,7 @@ A PC build and a container build cannot use the same `output/`. To change from o
 - It builds the image in the container (`scripts/docker-build`).
 - It builds the flasher app for macOS and Windows for a release, when there is no nightly release, or when `flasher-app/` (not only `*.md` files) changed since the flasher in the nightly release. Otherwise, the new nightly release gets the flasher files of the previous one. A hidden line in the notes of the nightly release records the source of its flasher files.
 - It does a check of the image with a command-line build of the flasher for Linux.
+- It builds the Linux 7.4 image (`MAINLINE=1`), except for a release. That image stays in the artifacts of the run.
 
 On each push to `master`, the result replaces the [nightly release](https://github.com/olegantonyan/discfw/releases/tag/nightly). The release contains the image `discfw-DATE-COMMIT.squashfs`, the flasher files and `sha256sums.txt`. The image is the `rootfs.squashfs` of the build. Its date and commit come from its `/etc/discfw-release`.
 
@@ -408,9 +411,9 @@ Reason: the current is 3.0 mA lower while playback is paused, and 4.4 mA lower d
 
 ### Reboot
 
-`/sbin/reboot` is a wrapper. It runs `discreset`, which resets the player with the watchdog.
+`/sbin/reboot` is a wrapper. On the stock kernel, it runs `discreset`, which resets the player with the watchdog. On Linux 7.4, the normal restart works.
 
-Reason: the restart path of the kernel does not complete.
+Reason: the restart path of the stock kernel does not complete.
 
 `discflash` holds `/run/discflash.lock` while it writes. `discreset` (also from the PC scripts and the flasher app), `reboot` and `poweroff` wait until the write ends, for a maximum of 10 minutes.
 
@@ -438,15 +441,16 @@ The start scripts run in this sequence:
 |---|---|
 | `S01splash` | keeps the logo on the screen and adds a progress bar |
 | `S10mdev` | processes device events, for example a microSD card that you put in |
-| `S11modules` | mounts FiiO's recovery system (`mtd4`) read-only at `/fiio`. Checks FiiO's kernel modules by SHA-256 and loads them. |
+| `S11modules` | mounts FiiO's recovery system (`mtd4`) read-only at `/fiio`. Checks FiiO's kernel modules by SHA-256 and loads them (stock kernel only). |
 | `S13data` | mounts the data partition (`mtd7`) at `/usr/data` and sets the clock. Selects the mode for this boot: Player, USB storage, USB DAC, Bluetooth receiver, AirPlay or RTP. |
 | `S14usbgadget` | sets up what a PC sees on USB: a serial port for the shell. In USB storage mode, also the microSD card. In USB DAC mode, only a sound card. |
+| `S15mainline` | only in a `make MAINLINE=1` image, and only on Linux 7.4: see [MAINLINE.md](MAINLINE.md) |
 | `S20sdcard` | mounts the microSD card read-only at `/media/sd` |
 | `S30dbus-daemon` | starts the system message bus (D-Bus) |
-| `S35radio` | loads the Wi-Fi and Bluetooth driver and firmware from `/fiio`. Starts Wi-Fi if it is on, and Bluetooth if it is on. |
+| `S35radio` | loads the Wi-Fi and Bluetooth driver and firmware from `/fiio` (Linux 7.4: its own modules, FiiO's firmware). Starts Wi-Fi if it is on, and Bluetooth if it is on. |
 | `S40bluetoothd` | starts BlueZ, the Bluetooth service |
 | `S50dropbear` | if SSH is on, starts it |
-| `S95audio` | sets the audio paths in the SoC |
+| `S95audio` | sets the audio paths in the SoC (stock kernel only) |
 | `S99ota` | completes an update over Wi-Fi ([Update over Wi-Fi](#update-over-wi-fi)) |
 
 Then init starts the services in `/etc/inittab`:

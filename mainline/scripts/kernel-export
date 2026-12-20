@@ -1,0 +1,11 @@
+#!/bin/sh
+# Back from a dev tree (kernel-tree) to mainline/package/disc-linux: every commit after tag v<version>, one patch each.
+# Usage: kernel-export [DIR]
+set -e
+cd "$(dirname "$0")/../.."
+D=${1:-../linux}
+V=$(sed -n 's/^DISC_LINUX_VERSION = //p' mainline/package/disc-linux/disc-linux.mk)
+git -C "$D" diff --quiet HEAD || { echo "$D has uncommitted changes" >&2; exit 1; }
+find mainline/package/disc-linux -maxdepth 1 -name '*.patch' -delete
+git -C "$D" format-patch -q -N --zero-commit --no-signature -o "$PWD/mainline/package/disc-linux" "v$V"..HEAD
+echo "$(ls mainline/package/disc-linux/*.patch | wc -l) patches in mainline/package/disc-linux"

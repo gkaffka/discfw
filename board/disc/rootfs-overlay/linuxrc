@@ -1,8 +1,14 @@
 #!/bin/sh
 # Stock U-Boot runs init=/linuxrc on the NAND squashfs, which normally just becomes init. If a one-shot trial image is
 # armed in /usr/data/discfw/boot (flag "try", consumed here), loop-mount it from the data partition and pivot into it.
-# Any failure before the pivot boots NAND.
+# Any failure before the pivot boots NAND. With no trial, an image that carries Linux 7.4 hops to it (kernel/hop); on
+# Linux 7.4 this script only starts the watchdog daemon.
 B=/usr/data/discfw/boot
+. /usr/lib/discfw/kernel.sh
+if [ "$KERNEL" = mainline ]; then
+	watchdog -T 20 -t 5 /dev/watchdog
+	exec /sbin/init "$@"
+fi
 
 nand() {
 	[ -n "$why" ] && echo "linuxrc: booting the NAND image: $why failed" > /dev/kmsg
@@ -20,7 +26,7 @@ for i in 1 2 3 4 5 6 7 8 9 10; do [ -e /dev/ubi1_0 ] && break; sleep 0.1; done
 why="userdata mount"
 mount -t ubifs -o sync /dev/ubi1_0 /usr/data 2> /dev/null || nand "$@"
 why=
-[ -e $B/try ] || nand "$@"
+[ -e $B/try ] || { [ -e /usr/lib/discfw/kernel/hop ] && . /usr/lib/discfw/kernel/hop; nand "$@"; }
 why="trial image check"
 [ "$(dd if=$B/rootfs.sqfs bs=4 count=1 2> /dev/null)" = hsqs ] || nand "$@"
 rm -f $B/try

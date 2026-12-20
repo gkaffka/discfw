@@ -1,0 +1,28 @@
+#!/bin/sh
+# Jump from the running stock kernel into another image via discjump.ko (no flashing). DIR holds "conf" (paths in it
+# refer to /tmp/dj/NAME) and the files it names. Usage: disc-kexec DIR | disc-kexec --probe
+# After the jump the player is gone until the payload resets it; then run disc-klog.
+set -e
+cd "$(dirname "$0")/../.."
+ko=output-mainline/target/usr/lib/discfw/kernel/discjump.ko
+[ -f $ko ] || { echo "no $ko (run make MAINLINE=1)" >&2; exit 1; }
+scripts/disc-sh "mkdir -p /tmp/dj && rm -f /tmp/dj/*" > /dev/null
+scripts/disc-sh --push $ko /tmp/dj/discjump.ko | tail -1
+if [ "$1" = --probe ]; then
+	scripts/disc-sh "echo 'probe 1' > /tmp/dj/conf; insmod /tmp/dj/discjump.ko 2> /dev/null; dmesg | grep discjump: | tail -6"
+	exit 0
+fi
+dir=$1
+[ -f "$dir/conf" ] || { echo "usage: disc-kexec DIR (with DIR/conf) | --probe" >&2; exit 1; }
+for f in "$dir"/*; do scripts/disc-sh --push "$f" "/tmp/dj/${f##*/}" | tail -1; done
+cat > /tmp/disc-kexec-go.$$ <<'EOF'
+#!/bin/sh
+/etc/init.d/rcK > /dev/null 2>&1
+sync
+insmod /tmp/dj/discjump.ko
+dmesg | grep discjump: > /tmp/dj/failed.log
+EOF
+scripts/disc-sh --push /tmp/disc-kexec-go.$$ /tmp/dj/go | tail -1
+rm -f /tmp/disc-kexec-go.$$
+scripts/disc-sh "setsid sh /tmp/dj/go < /dev/null > /dev/null 2>&1 & echo fired" | grep -q fired
+echo "jump fired"

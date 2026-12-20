@@ -1,0 +1,90 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Thu, 26 Nov 2026 11:15:42 +0100
+Subject: [PATCH] usb: dwc2: x2000: force a valid B-session in peripheral mode
+
+VBUS on this board goes to the charger, not to the controller, and the
+stock kernel leaves the session overrides enabled but invalid when it
+starts no gadget: started from the stock kernel's early init, the gadget
+never attached. Override VBUS and B-session as valid (A-session not) at
+probe and resume.
+---
+ drivers/usb/dwc2/core.h     |  4 ++++
+ drivers/usb/dwc2/params.c   |  1 +
+ drivers/usb/dwc2/platform.c | 15 +++++++++++++++
+ 3 files changed, 20 insertions(+)
+
+diff --git a/drivers/usb/dwc2/core.h b/drivers/usb/dwc2/core.h
+index 54c040da0..94cc9fbe8 100644
+--- a/drivers/usb/dwc2/core.h
++++ b/drivers/usb/dwc2/core.h
+@@ -406,6 +406,9 @@ enum dwc2_ep0_state {
+  *			detection.
+  *			0 - Deactivate the overcurrent detection
+  *			1 - Activate the overcurrent detection (default)
++ * @force_b_session_valid: In peripheral mode, override VBUS and B-session as
++ *			valid (and A-session as not): the board routes VBUS
++ *			elsewhere. Also clears whatever a previous OS left there.
+  * @g_dma:              Enables gadget dma usage (default: autodetect).
+  * @g_dma_desc:         Enables gadget descriptor DMA (default: autodetect).
+  * @g_rx_fifo_size:	The periodic rx fifo size for the device, in
+@@ -476,6 +479,7 @@ struct dwc2_core_params {
+ 	bool activate_stm_fs_transceiver;
+ 	bool activate_stm_id_vb_detection;
+ 	bool activate_ingenic_overcurrent_detection;
++	bool force_b_session_valid;
+ 	bool ipg_isoc_en;
+ 	u16 max_packet_count;
+ 	u32 max_transfer_size;
+diff --git a/drivers/usb/dwc2/params.c b/drivers/usb/dwc2/params.c
+index 1a4f13189..8f756794a 100644
+--- a/drivers/usb/dwc2/params.c
++++ b/drivers/usb/dwc2/params.c
+@@ -105,6 +105,7 @@ static void dwc2_set_x2000_params(struct dwc2_hsotg *hsotg)
+ 		 */
+ 		p->power_down = DWC2_POWER_DOWN_PARAM_NONE;
+ 		p->no_clock_gating = true;
++		p->force_b_session_valid = true;
+ 	}
+ }
+ 
+diff --git a/drivers/usb/dwc2/platform.c b/drivers/usb/dwc2/platform.c
+index f4542c073..5d475a89a 100644
+--- a/drivers/usb/dwc2/platform.c
++++ b/drivers/usb/dwc2/platform.c
+@@ -436,6 +436,18 @@ int dwc2_check_core_version(struct dwc2_hsotg *hsotg)
+  * in the device private data. This allows the driver to access the dwc2_hsotg
+  * structure on subsequent calls to driver methods for this device.
+  */
++static void dwc2_force_b_session(struct dwc2_hsotg *hsotg)
++{
++	u32 gotgctl;
++
++	if (!hsotg->params.force_b_session_valid || hsotg->dr_mode != USB_DR_MODE_PERIPHERAL)
++		return;
++	gotgctl = dwc2_readl(hsotg, GOTGCTL);
++	gotgctl &= ~GOTGCTL_AVALOVAL;
++	gotgctl |= GOTGCTL_AVALOEN | GOTGCTL_BVALOEN | GOTGCTL_BVALOVAL | GOTGCTL_VBVALOEN | GOTGCTL_VBVALOVAL;
++	dwc2_writel(hsotg, gotgctl, GOTGCTL);
++}
++
+ static int dwc2_driver_probe(struct platform_device *dev)
+ {
+ 	struct dwc2_hsotg *hsotg;
+@@ -547,6 +559,8 @@ static int dwc2_driver_probe(struct platform_device *dev)
+ 	if (retval)
+ 		goto error;
+ 
++	dwc2_force_b_session(hsotg);
++
+ 	if (hsotg->params.activate_stm_id_vb_detection) {
+ 		u32 ggpio;
+ 
+@@ -789,6 +803,7 @@ static int __maybe_unused dwc2_resume(struct device *dev)
+ 	if (!dwc2->role_sw) {
+ 		/* Need to restore FORCEDEVMODE/FORCEHOSTMODE */
+ 		dwc2_force_dr_mode(dwc2);
++		dwc2_force_b_session(dwc2);
+ 	} else {
+ 		dwc2_drd_resume(dwc2);
+ 	}

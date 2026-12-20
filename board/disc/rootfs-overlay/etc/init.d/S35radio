@@ -1,11 +1,13 @@
 #!/bin/sh
 # AP6212 (BCM43438): bcmdhd powers both halves (it owns bt_reg_on). It loads at every boot and is never unloaded:
 # it needs a 1 MB contiguous buffer, which fails once memory is fragmented (the chip stays powered off until used).
+# Linux 7.4: brcmfmac and hci_uart are modules of this image, loaded once FiiO's nvram and Bluetooth patch check out.
 # Wi-Fi: wpa_supplicant + udhcpc (hook starts mdnsd/ntpd; wifi-event re-leases when the network changes); power save on, or Wi-Fi starves Bluetooth A2DP (shared radio). Bluetooth: firmware over ttyS0 as stock, then bluealsa with every built codec (SBC, AAC, aptX, aptX HD, LDAC, Opus; discsys picks one per headset), bt.sbc_quality and bt.ldac_quality (HFP-AG with bt.battery: headsets report their battery only over HFP).
 S=/usr/data/discfw
 WCONF=$S/wifi/wpa_supplicant.conf
 BTFW=/lib/firmware/bt_bcm/BCM4343A1_001.002.009.1026.1055.hcd
 R=/usr/libexec/discfw/respawn
+. /usr/lib/discfw/kernel.sh
 
 mode() { cat /run/discfw.mode 2>/dev/null; }
 btrx() { [ "$(mode)" = btrx ]; }
@@ -26,8 +28,14 @@ wait_for() {
 insmod_dhd() { /usr/libexec/discfw/fiio-insmod bcmdhd 2>/dev/null; }
 firmware_ok() { grep '  lib/firmware/' /etc/fiio/sha256 | (cd /fiio && sha256sum -c -s) || { logger -t fiio "radio firmware: missing or wrong SHA-256"; return 1; }; }
 
+ml_insmod() {
+	for m; do grep -q "^$m " /proc/modules || insmod /usr/lib/discfw/kernel/modules/$m.ko || return 1; done
+}
+
 driver() {
-	if ! grep -q '^bcmdhd ' /proc/modules; then
+	if [ "$KERNEL" = mainline ]; then
+		grep -q '^brcmfmac ' /proc/modules || { firmware_ok && ml_insmod brcmutil brcmfmac; } || return 1
+	elif ! grep -q '^bcmdhd ' /proc/modules; then
 		firmware_ok || return 1
 		insmod_dhd || { sync; echo 3 > /proc/sys/vm/drop_caches; echo 1 > /proc/sys/vm/compact_memory; insmod_dhd; } || return 1
 	fi
@@ -69,7 +77,9 @@ patchram() {
 
 bt_start() {
 	rfkill unblock bluetooth
-	if [ ! -e /sys/class/bluetooth/hci0 ]; then
+	if [ "$KERNEL" = mainline ]; then
+		ml_insmod btbcm hci_uart && wait_for /sys/class/bluetooth/hci0 75 || return 1
+	elif [ ! -e /sys/class/bluetooth/hci0 ]; then
 		patchram --use_baudrate_for_download
 		if ! wait_for /sys/class/bluetooth/hci0 15; then
 			logger -t radio "fast BT firmware load failed, retrying at 115200"
@@ -111,7 +121,7 @@ bt_stop() {
 }
 
 start() {
-	driver || { logger -t radio "bcmdhd failed to load"; return 1; }
+	driver || { logger -t radio "Wi-Fi driver failed to load"; return 1; }
 	w=
 	if on wifi; then wifi_start & w=$!; else ip link set wlan0 down; fi
 	on bluetooth && bt_start
@@ -126,7 +136,7 @@ stop() {
 }
 
 radio() {
-	driver || { logger -t radio "bcmdhd failed to load"; return 1; }
+	driver || { logger -t radio "Wi-Fi driver failed to load"; return 1; }
 	"${1}_stop"
 	[ "$2" = on ] && "${1}_start"
 	return 0

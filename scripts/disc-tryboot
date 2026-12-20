@@ -20,7 +20,5 @@ out=$(scripts/disc-sh --push "$img" $B/rootfs.sqfs)
 echo "$out" | tail -1
 scripts/disc-sh "touch $B/try && sync && echo armed" | sed -n 2p
 [ "${2:-}" = --no-reboot ] && exit 0
-out=$(scripts/disc-sh --push output/target/usr/sbin/discreset /tmp/discreset)
-echo "$out" | tail -1
-scripts/disc-sh "chmod +x /tmp/discreset; setsid sh -c '/etc/init.d/rcK > /dev/null 2>&1; sync; /tmp/discreset' < /dev/null > /dev/null 2>&1 & echo fired" | grep -q fired
+scripts/disc-sh "setsid sh -c '/etc/init.d/rcK > /dev/null 2>&1; sync; /sbin/reboot -f' < /dev/null > /dev/null 2>&1 & echo fired" | grep -q fired
 echo "rebooting into the trial image"

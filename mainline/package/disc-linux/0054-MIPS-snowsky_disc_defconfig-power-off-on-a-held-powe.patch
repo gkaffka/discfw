@@ -1,0 +1,21 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Thu, 26 Nov 2026 14:31:27 +0100
+Subject: [PATCH] MIPS: snowsky_disc_defconfig: power off on a held power key
+
+---
+ arch/mips/configs/snowsky_disc_defconfig | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/arch/mips/configs/snowsky_disc_defconfig b/arch/mips/configs/snowsky_disc_defconfig
+index a1847d356..739f7ee71 100644
+--- a/arch/mips/configs/snowsky_disc_defconfig
++++ b/arch/mips/configs/snowsky_disc_defconfig
+@@ -98,6 +98,7 @@ CONFIG_BRCMFMAC=y
+ # CONFIG_WLAN_VENDOR_QUANTENNA is not set
+ CONFIG_INPUT_MOUSEDEV=y
+ CONFIG_INPUT_EVDEV=y
++CONFIG_INPUT_POWER_HOLD=y
+ # CONFIG_KEYBOARD_ATKBD is not set
+ CONFIG_KEYBOARD_GPIO=y
+ # CONFIG_INPUT_MOUSE is not set

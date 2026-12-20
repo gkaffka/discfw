@@ -1,6 +1,7 @@
 /buildroot/
 /dl/
 /output/
+/output-mainline/
 __pycache__/
 *.pyc
 *.o

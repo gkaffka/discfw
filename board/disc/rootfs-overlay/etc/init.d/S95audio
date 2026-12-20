@@ -4,6 +4,8 @@
 # Shutdown: pause (position kept), let MPD write its state, stop the USB DAC, AirPlay and RTP bridges, power the DAC down.
 case "$1" in
 start)
+	. /usr/lib/discfw/kernel.sh
+	[ "$KERNEL" = stock ] || exit 0
 	amixer -q -c 0 cset name=LO3_MUX LI11
 	amixer -q -c 0 cset name=LO2_MUX LI12
 	;;

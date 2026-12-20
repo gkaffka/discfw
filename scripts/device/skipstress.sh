@@ -1,7 +1,8 @@
 #!/bin/sh
 # On-device (queue tracks >= 30 s, repeat on): random next/prev bursts; after each, verify PCM runs at the stream rate, MPD time is real-time, DAC matches.
 M="mpc -h /run/mpd.sock"
-S=/proc/asound/card0/pcm3p/sub0
+. /usr/lib/discfw/kernel.sh
+S=$DAC_PCM
 bursts=${1:-20}
 maxn=${2:-4}
 pass=0

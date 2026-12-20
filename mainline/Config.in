@@ -1,0 +1,5 @@
+menu "Snowsky Disc: Linux 7.4"
+source "$BR2_EXTERNAL_DISC_MAINLINE_PATH/package/disc-radio-firmware/Config.in"
+source "$BR2_EXTERNAL_DISC_MAINLINE_PATH/package/discjump/Config.in"
+source "$BR2_EXTERNAL_DISC_MAINLINE_PATH/package/disc-linux/Config.in"
+endmenu

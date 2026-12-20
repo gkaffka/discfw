@@ -4,9 +4,18 @@ BR_TARBALL := dl/buildroot-$(BR_VERSION).tar.xz
 
 TOP := $(CURDIR)
 BR := $(TOP)/buildroot
+ifeq ($(MAINLINE),1)
+OUT := $(TOP)/output-mainline
+EXTERNALS := $(TOP):$(TOP)/mainline
+DEFCONFIG_FILE := $(OUT)/disc_mainline_defconfig
+DEFCONFIG_GOAL := defconfig BR2_DEFCONFIG=$(DEFCONFIG_FILE)
+else
 OUT := $(TOP)/output
-DEFCONFIG := disc_defconfig
-BRMAKE := $(MAKE) -C $(BR) O=$(OUT) BR2_EXTERNAL=$(TOP)
+EXTERNALS := $(TOP)
+DEFCONFIG_FILE := configs/disc_defconfig
+DEFCONFIG_GOAL := disc_defconfig
+endif
+BRMAKE := $(MAKE) -C $(BR) O=$(OUT) BR2_EXTERNAL=$(EXTERNALS)
 PATCHES := $(sort $(wildcard $(TOP)/patches/buildroot/*.patch))
 FLASHER_BIN := $(or $(CARGO_TARGET_DIR),$(TOP)/flasher-app/target)/release/discfw-flasher
 FLASHER ?= $(if $(wildcard $(FLASHER_BIN)),$(FLASHER_BIN),discfw-flasher)
@@ -28,11 +37,15 @@ $(BR)/.disc-patched: $(BR_TARBALL) $(PATCHES)
 	for p in $(PATCHES); do patch -d $(BR) -p1 < $$p || exit 1; done
 	touch $@
 
-$(OUT)/.config: $(BR)/.disc-patched configs/$(DEFCONFIG)
-	$(BRMAKE) $(DEFCONFIG)
+$(OUT)/disc_mainline_defconfig: configs/disc_defconfig mainline/configs/mainline.fragment
+	mkdir -p $(OUT)
+	cat $^ > $@
 
-defconfig: $(BR)/.disc-patched
-	$(BRMAKE) $(DEFCONFIG)
+$(OUT)/.config: $(BR)/.disc-patched $(DEFCONFIG_FILE)
+	$(BRMAKE) $(DEFCONFIG_GOAL)
+
+defconfig: $(BR)/.disc-patched $(DEFCONFIG_FILE)
+	$(BRMAKE) $(DEFCONFIG_GOAL)
 
 menuconfig savedefconfig clean: $(BR)/.disc-patched
 	$(BRMAKE) $@

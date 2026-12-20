@@ -1,0 +1,171 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Wed, 25 Nov 2026 20:00:26 +0100
+Subject: [PATCH] MIPS: ingenic: Snowsky Disc: I2C buses and the SPI-NAND
+
+The three I2C buses with the touch controller, the power chips and the
+DACs; the 256 MiB XT26G02C on the SFC with the stock partitions, all
+read-only; MTD, UBI, UBIFS and device mapper in the defconfig.
+
+(cherry picked from commit 0edf7662eeee0622def4bcf1dd62a09cca3c52df)
+---
+ .../boot/dts/ingenic/fiio-snowsky-disc.dts    | 118 ++++++++++++++++++
+ arch/mips/configs/snowsky_disc_defconfig      |  12 ++
+ 2 files changed, 130 insertions(+)
+
+diff --git a/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts b/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts
+index c960a6438..e08cec02f 100644
+--- a/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts
++++ b/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts
+@@ -61,6 +61,124 @@ pins_uart3: uart3 {
+ 		function = "uart3";
+ 		groups = "uart3-data-c";
+ 	};
++
++	pins_i2c1: i2c1 {
++		function = "i2c1";
++		groups = "i2c1-data-c";
++	};
++
++	pins_i2c2: i2c2 {
++		function = "i2c2";
++		groups = "i2c2-data-b";
++	};
++
++	pins_i2c3: i2c3 {
++		function = "i2c3";
++		groups = "i2c3-data-d";
++	};
++
++	pins_sfc: sfc {
++		function = "sfc";
++		groups = "sfc-clk-e", "sfc-ce-e", "sfc-data-if0-e";
++	};
++};
++
++/*
++ * 256 MiB of SPI-NAND, laid out as the stock firmware has it. All of it is
++ * read-only here: the boot loader reads kernel or kernel2 as "ota" says,
++ * and the stock system mounts rootfs (squashfs, written around bad blocks)
++ * and userdata (UBI).
++ */
++&sfc {
++	pinctrl-names = "default";
++	pinctrl-0 = <&pins_sfc>;
++	status = "okay";
++
++	flash@0 {
++		compatible = "spi-nand";
++		reg = <0>;
++		spi-max-frequency = <25000000>;
++		spi-rx-bus-width = <4>;
++		spi-tx-bus-width = <4>;
++
++		partitions {
++			compatible = "fixed-partitions";
++			#address-cells = <1>;
++			#size-cells = <1>;
++
++			partition@0 {
++				label = "uboot";
++				reg = <0x00000000 0x00200000>;
++				read-only;
++			};
++
++			partition@200000 {
++				label = "kernel";
++				reg = <0x00200000 0x00800000>;
++				read-only;
++			};
++
++			partition@a00000 {
++				label = "rootfs";
++				reg = <0x00a00000 0x08000000>;
++				read-only;
++			};
++
++			partition@8a00000 {
++				label = "kernel2";
++				reg = <0x08a00000 0x00800000>;
++				read-only;
++			};
++
++			partition@9200000 {
++				label = "rootfs2";
++				reg = <0x09200000 0x01900000>;
++				read-only;
++			};
++
++			partition@ab00000 {
++				label = "ota";
++				reg = <0x0ab00000 0x00100000>;
++				read-only;
++			};
++
++			partition@ac00000 {
++				label = "mac";
++				reg = <0x0ac00000 0x00100000>;
++				read-only;
++			};
++
++			partition@ad00000 {
++				label = "userdata";
++				reg = <0x0ad00000 0x05300000>;
++				read-only;
++			};
++		};
++	};
++};
++
++/* CST816T touch controller at 0x15 */
++&i2c1 {
++	clock-frequency = <400000>;
++	pinctrl-names = "default";
++	pinctrl-0 = <&pins_i2c1>;
++	status = "okay";
++};
++
++/* SGM41513 charger at 0x1a, AW35615 Type-C at 0x22, CW2217 fuel gauge at 0x64 */
++&i2c2 {
++	clock-frequency = <400000>;
++	pinctrl-names = "default";
++	pinctrl-0 = <&pins_i2c2>;
++	status = "okay";
++};
++
++/* the two CS43131 DACs, 0x30 (left) and 0x32 (right) */
++&i2c3 {
++	clock-frequency = <400000>;
++	pinctrl-names = "default";
++	pinctrl-0 = <&pins_i2c3>;
++	status = "okay";
+ };
+ 
+ /* the stock console, PC25/PC26; no pads for it are known */
+diff --git a/arch/mips/configs/snowsky_disc_defconfig b/arch/mips/configs/snowsky_disc_defconfig
+index e1f6a6ec8..179789c5a 100644
+--- a/arch/mips/configs/snowsky_disc_defconfig
++++ b/arch/mips/configs/snowsky_disc_defconfig
+@@ -88,6 +88,7 @@ CONFIG_SERIAL_8250_INGENIC=y
+ CONFIG_SERIAL_DEV_BUS=y
+ CONFIG_TTY_PRINTK=y
+ CONFIG_HW_RANDOM=y
++CONFIG_I2C=y
+ CONFIG_I2C_CHARDEV=y
+ CONFIG_I2C_JZ4780=y
+ CONFIG_GPIO_SYSFS=y
+@@ -171,3 +172,14 @@ CONFIG_CONFIGFS_FS=y
+ CONFIG_PANIC_TIMEOUT=2
+ CONFIG_CMDLINE_BOOL=y
+ CONFIG_CMDLINE="earlycon=ramcon keep_bootcon nosmp loglevel=8 watchdog.open_timeout=45 console=ttyS3,115200 console=ttyGS0,115200"
++CONFIG_MTD=y
++CONFIG_MTD_BLOCK_RO=y
++CONFIG_MTD_SPI_NAND=y
++CONFIG_SPI=y
++CONFIG_SPI_MEM=y
++CONFIG_SPI_INGENIC_SFC=y
++CONFIG_MTD_UBI=y
++CONFIG_UBIFS_FS=y
++CONFIG_MD=y
++CONFIG_BLK_DEV_DM=y
++CONFIG_DM_VERITY=y

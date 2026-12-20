@@ -1,0 +1,62 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Thu, 26 Nov 2026 02:40:33 +0100
+Subject: [PATCH] mmc: sdhci-of-dwcmshc: x2000: gate the core clock in runtime
+ suspend
+
+---
+ drivers/mmc/host/sdhci-of-dwcmshc.c | 17 +++++++++++++++++
+ 1 file changed, 17 insertions(+)
+
+diff --git a/drivers/mmc/host/sdhci-of-dwcmshc.c b/drivers/mmc/host/sdhci-of-dwcmshc.c
+index 99b5b08ae..e371e3c68 100644
+--- a/drivers/mmc/host/sdhci-of-dwcmshc.c
++++ b/drivers/mmc/host/sdhci-of-dwcmshc.c
+@@ -232,6 +232,7 @@
+ #define DLL_ERROR_STS			BIT(1)
+ 
+ #define FLAG_IO_FIXED_1V8	BIT(0)
++#define FLAG_RPM_CORE_CLK	BIT(1)	/* runtime suspend stops the core clock too */
+ 
+ #define BOUNDARY_OK(addr, len) \
+ 	((addr | (SZ_128M - 1)) == ((addr + len - 1) | (SZ_128M - 1)))
+@@ -2134,6 +2135,10 @@ static int dwcmshc_x2000_init(struct device *dev, struct sdhci_host *host,
+ 
+ 	host->mmc_host_ops.execute_tuning = dwcmshc_x2000_execute_tuning;
+ 
++	dwc_priv->flags |= FLAG_RPM_CORE_CLK;
++	pm_runtime_set_autosuspend_delay(dev, 50);
++	pm_runtime_use_autosuspend(dev);
++
+ 	return 0;
+ }
+ 
+@@ -2783,8 +2788,12 @@ static int dwcmshc_resume(struct device *dev)
+ static int dwcmshc_runtime_suspend(struct device *dev)
+ {
+ 	struct sdhci_host *host = dev_get_drvdata(dev);
++	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
++	struct dwcmshc_priv *priv = sdhci_pltfm_priv(pltfm_host);
+ 
+ 	dwcmshc_disable_card_clk(host);
++	if (priv->flags & FLAG_RPM_CORE_CLK)
++		clk_disable_unprepare(pltfm_host->clk);
+ 
+ 	return 0;
+ }
+@@ -2792,7 +2801,15 @@ static int dwcmshc_runtime_suspend(struct device *dev)
+ static int dwcmshc_runtime_resume(struct device *dev)
+ {
+ 	struct sdhci_host *host = dev_get_drvdata(dev);
++	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
++	struct dwcmshc_priv *priv = sdhci_pltfm_priv(pltfm_host);
++	int ret;
+ 
++	if (priv->flags & FLAG_RPM_CORE_CLK) {
++		ret = clk_prepare_enable(pltfm_host->clk);
++		if (ret)
++			return ret;
++	}
+ 	dwcmshc_enable_card_clk(host);
+ 
+ 	return 0;

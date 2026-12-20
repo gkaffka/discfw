@@ -1,0 +1,528 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Wed, 25 Nov 2026 22:27:04 +0100
+Subject: [PATCH] ASoC: jz4740: add the Ingenic X2000 audio system
+
+Playback from one AS-DMA channel through the format converter and the bus
+router to the transmitter of one BAIC, I2S with the BAIC as clock provider:
+a ring of one descriptor per period (32-word bursts), the position from the
+channel address register, the BAIC clock at twice the bit clock. Register
+values and order follow the stock FiiO kernel, from its register snapshots.
+---
+ arch/mips/boot/dts/ingenic/x2000.dtsi |   9 +
+ sound/soc/jz4740/Kconfig              |   8 +
+ sound/soc/jz4740/Makefile             |   3 +
+ sound/soc/jz4740/x2000-as.c           | 456 ++++++++++++++++++++++++++
+ 4 files changed, 476 insertions(+)
+ create mode 100644 sound/soc/jz4740/x2000-as.c
+
+diff --git a/arch/mips/boot/dts/ingenic/x2000.dtsi b/arch/mips/boot/dts/ingenic/x2000.dtsi
+index 6afaa0323..a8e49b493 100644
+--- a/arch/mips/boot/dts/ingenic/x2000.dtsi
++++ b/arch/mips/boot/dts/ingenic/x2000.dtsi
+@@ -479,6 +479,15 @@ sfc: spi@13440000 {
+ 			status = "disabled";
+ 		};
+ 
++		audio: audio-controller@134d0000 {
++			compatible = "ingenic,x2000-as";
++			reg = <0x134d0000 0xd000>;
++			interrupt-parent = <&intc>;
++			interrupts = <IRQ_AUDIO>;
++			#sound-dai-cells = <0>;
++			status = "disabled";
++		};
++
+ 		otg: otg@13500000 {
+ 			compatible = "ingenic,x2000-otg";
+ 			reg = <0x13500000 0x40000>;
+diff --git a/sound/soc/jz4740/Kconfig b/sound/soc/jz4740/Kconfig
+index f3ff3fb49..7eab09622 100644
+--- a/sound/soc/jz4740/Kconfig
++++ b/sound/soc/jz4740/Kconfig
+@@ -11,4 +11,12 @@ config SND_JZ4740_SOC_I2S
+ 	  Say Y if you want to use I2S protocol and I2S codec on Ingenic JZ4740
+ 	  based boards.
+ 
++config SND_X2000_SOC_AS
++	tristate "SoC Audio for the Ingenic X2000 audio system"
++	depends on MIPS || COMPILE_TEST
++	depends on HAS_IOMEM && HAS_DMA
++	help
++	  Say Y if you want playback through a BAIC of the Ingenic X2000,
++	  fed by its audio DMA.
++
+ endmenu
+diff --git a/sound/soc/jz4740/Makefile b/sound/soc/jz4740/Makefile
+index 1c7f3f375..52093f013 100644
+--- a/sound/soc/jz4740/Makefile
++++ b/sound/soc/jz4740/Makefile
+@@ -5,3 +5,6 @@
+ snd-soc-jz4740-i2s-y := jz4740-i2s.o
+ 
+ obj-$(CONFIG_SND_JZ4740_SOC_I2S) += snd-soc-jz4740-i2s.o
++
++snd-soc-x2000-as-y := x2000-as.o
++obj-$(CONFIG_SND_X2000_SOC_AS) += snd-soc-x2000-as.o
+diff --git a/sound/soc/jz4740/x2000-as.c b/sound/soc/jz4740/x2000-as.c
+new file mode 100644
+index 000000000..6ee91f4c0
+--- /dev/null
++++ b/sound/soc/jz4740/x2000-as.c
+@@ -0,0 +1,456 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Ingenic X2000 audio system: playback from memory through one channel of the
++ * audio DMA, the format converter and the bus router to the transmitter of
++ * one BAIC, as I2S with the BAIC providing the bit and frame clocks. DMA
++ * channel n feeds BAIC n.
++ */
++
++#include <linux/bitfield.h>
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/dma-mapping.h>
++#include <linux/interrupt.h>
++#include <linux/io.h>
++#include <linux/iopoll.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++
++#include <sound/pcm_params.h>
++#include <sound/soc.h>
++
++#define DMA_DBA(n)		(0x18 * (n) + 0x00)
++#define DMA_DCR(n)		(0x18 * (n) + 0x08)
++#define DMA_DSR(n)		(0x18 * (n) + 0x0c)
++#define DMA_DCM(n)		(0x18 * (n) + 0x10)
++#define DMA_DDA(n)		(0x18 * (n) + 0x14)
++#define DMA_DGRR		0x100
++#define DMA_AIPR		0x110
++
++#define DCR_RESET		BIT(1)
++#define DCR_CTE			BIT(0)
++#define DSR_TT_INT		BIT(5)
++#define DSR_LTT_INT		BIT(4)
++#define DSR_TT			BIT(3)
++#define DSR_LTT			BIT(2)
++#define DSR_RST_EN		BIT(1)
++#define DSR_CLEAR		(DSR_TT_INT | DSR_LTT_INT | DSR_TT | DSR_LTT)
++#define DCM_TIE			BIT(1)
++
++#define DESC_BAI		BIT(8)
++#define DESC_TSZ_32W		(4 << 4)
++#define DESC_LINK		BIT(2)
++#define DESC_TIE		BIT(1)
++#define BURST_BYTES		128
++
++#define FIFO_FAS(n)		(0x1000 + 0x10 * (n) + 0x0)
++#define FIFO_FCR(n)		(0x1000 + 0x10 * (n) + 0x4)
++#define FIFO_FFR(n)		(0x1000 + 0x10 * (n) + 0x8)
++#define FCR_FIFO_EN		BIT(0)
++#define FFR_FTH			GENMASK(28, 16)
++#define FIFO_WORDS		384
++
++#define FMT_DFCR(n)		(0x2000 + 4 * (n))
++#define DFCR_CHNUM		GENMASK(15, 12)
++#define DFCR_SS			GENMASK(10, 8)
++#define DFCR_EN			BIT(0)
++
++#define DSP_BTSET		0x4000
++#define DSP_BFCR0		0x4010
++#define DSP_BFCR1		0x4014
++#define DSP_BFCR2		0x4018
++#define DSP_BST0		0x401c
++#define DSP_BTT0		0x4028
++#define DSP_SLOT		1
++
++#define BAIC(n)			(0x5000 + 0x1000 * (n))
++#define BAIC_TCTL		0x10
++#define BAIC_TCFG		0x14
++#define BAIC_TDIV		0x18
++#define BAIC_CCR		0x24
++#define TCTL_RST		BIT(0)
++#define TCFG_CHANNEL		GENMASK(19, 17)
++#define TCFG_SS			GENMASK(10, 8)
++#define TCFG_MODE_I2S		(4 << 2)
++#define TCFG_MASTER		BIT(0)
++#define TDIV_BCLKDIV		GENMASK(23, 16)
++#define TDIV_SYNC_DIV		GENMASK(7, 0)
++#define CCR_TEN			BIT(3)
++
++#define MAX_PERIODS		128
++#define MAX_BUFFER		(512 * 1024)
++
++struct x2000_as_desc {
++	u32 cmd;
++	u32 dba;
++	u32 ndoa;
++	u32 dtc;
++};
++
++struct x2000_as {
++	struct device *dev;
++	void __iomem *base;
++	struct clk *clk_baic;
++	unsigned int n;
++	struct x2000_as_desc *desc;
++	dma_addr_t desc_dma;
++	struct snd_pcm_substream *substream;
++	u32 tcfg;
++};
++
++static u32 as_read(struct x2000_as *as, u32 reg)
++{
++	return readl(as->base + reg);
++}
++
++static void as_write(struct x2000_as *as, u32 reg, u32 val)
++{
++	writel(val, as->base + reg);
++}
++
++static void as_update(struct x2000_as *as, u32 reg, u32 mask, u32 val)
++{
++	as_write(as, reg, (as_read(as, reg) & ~mask) | val);
++}
++
++static int x2000_as_sample_size(unsigned int width)
++{
++	switch (width) {
++	case 16:
++		return 3;
++	case 24:
++		return 6;
++	case 32:
++		return 7;
++	}
++	return -EINVAL;
++}
++
++/* bus router: a 5-bit timeslot per port, ports packed six to a register */
++static void x2000_as_route(struct x2000_as *as)
++{
++	static const u8 shift[] = { 0, 5, 10, 16, 21, 26 };
++	unsigned int li = 8 + as->n, lo = as->n;
++	u32 bst = DSP_BST0 + 4 * (li / 6), btt = DSP_BTT0 + 4 * (lo / 6);
++
++	if (li >= 11) {
++		bst = DSP_BST0 + 8;
++		li -= 11;
++	} else {
++		li %= 6;
++	}
++	as_update(as, bst, 0x1f << shift[li], DSP_SLOT << shift[li]);
++	as_update(as, btt, 0x1f << shift[lo % 6], DSP_SLOT << shift[lo % 6]);
++	as_write(as, DSP_BTSET, BIT(DSP_SLOT));
++	as_write(as, DSP_BFCR0, BIT(8 + as->n));
++	as_write(as, DSP_BFCR0, BIT(16 + as->n));
++}
++
++static irqreturn_t x2000_as_irq(int irq, void *data)
++{
++	struct x2000_as *as = data;
++	u32 dsr;
++
++	if (!(as_read(as, DMA_AIPR) & BIT(as->n)))
++		return IRQ_NONE;
++
++	dsr = as_read(as, DMA_DSR(as->n));
++	as_write(as, DMA_DSR(as->n), dsr);
++	if ((dsr & DSR_TT_INT) && as->substream)
++		snd_pcm_period_elapsed(as->substream);
++
++	return IRQ_HANDLED;
++}
++
++static const struct snd_pcm_hardware x2000_as_hardware = {
++	.info = SNDRV_PCM_INFO_MMAP | SNDRV_PCM_INFO_MMAP_VALID |
++		SNDRV_PCM_INFO_INTERLEAVED | SNDRV_PCM_INFO_BATCH,
++	.buffer_bytes_max = MAX_BUFFER,
++	.period_bytes_min = BURST_BYTES,
++	.period_bytes_max = MAX_BUFFER / 2,
++	.periods_min = 2,
++	.periods_max = MAX_PERIODS,
++};
++
++static int x2000_as_open(struct snd_soc_component *component,
++			 struct snd_pcm_substream *substream)
++{
++	struct x2000_as *as = snd_soc_component_get_drvdata(component);
++	struct snd_pcm_runtime *runtime = substream->runtime;
++	int ret;
++
++	snd_soc_set_runtime_hwparams(substream, &x2000_as_hardware);
++	ret = snd_pcm_hw_constraint_step(runtime, 0, SNDRV_PCM_HW_PARAM_PERIOD_BYTES, BURST_BYTES);
++	if (ret)
++		return ret;
++	ret = snd_pcm_hw_constraint_integer(runtime, SNDRV_PCM_HW_PARAM_PERIODS);
++	if (ret < 0)
++		return ret;
++	as->substream = substream;
++	return 0;
++}
++
++static int x2000_as_close(struct snd_soc_component *component,
++			  struct snd_pcm_substream *substream)
++{
++	struct x2000_as *as = snd_soc_component_get_drvdata(component);
++
++	as->substream = NULL;
++	return 0;
++}
++
++static int x2000_as_hw_params(struct snd_soc_component *component,
++			      struct snd_pcm_substream *substream,
++			      struct snd_pcm_hw_params *params)
++{
++	struct x2000_as *as = snd_soc_component_get_drvdata(component);
++	dma_addr_t buf = substream->runtime->dma_addr;
++	unsigned int period = params_period_bytes(params);
++	unsigned int periods = params_periods(params);
++	int ss = x2000_as_sample_size(params_width(params));
++	unsigned int i;
++
++	if (ss < 0 || periods > MAX_PERIODS || period % BURST_BYTES)
++		return -EINVAL;
++
++	for (i = 0; i < periods; i++) {
++		as->desc[i].cmd = DESC_TIE | DESC_LINK | DESC_BAI | DESC_TSZ_32W;
++		as->desc[i].dba = buf + i * period;
++		as->desc[i].ndoa = as->desc_dma + ((i + 1) % periods) * sizeof(*as->desc);
++		as->desc[i].dtc = period / BURST_BYTES;
++	}
++	wmb();
++
++	as_write(as, FMT_DFCR(as->n), FIELD_PREP(DFCR_CHNUM, params_channels(params) - 1) |
++		 FIELD_PREP(DFCR_SS, ss));
++	as_write(as, FIFO_FFR(as->n), FIELD_PREP(FFR_FTH, 32));
++	x2000_as_route(as);
++	return 0;
++}
++
++static void x2000_as_dma_stop(struct x2000_as *as)
++{
++	unsigned int n = as->n;
++	u32 dsr;
++
++	as_update(as, DMA_DCM(n), DCM_TIE, 0);
++	as_write(as, DMA_DSR(n), DSR_CLEAR);
++	as_write(as, FIFO_FCR(n), 0);
++	as_write(as, DMA_DCR(n), 0);
++	readl_poll_timeout_atomic(as->base + DMA_DSR(n), dsr, !(dsr & DSR_RST_EN), 1, 1000);
++	as_write(as, DMA_DCR(n), DCR_RESET);
++	udelay(10);
++	as_update(as, FMT_DFCR(n), DFCR_EN, 0);
++}
++
++static int x2000_as_trigger(struct snd_soc_component *component,
++			    struct snd_pcm_substream *substream, int cmd)
++{
++	struct x2000_as *as = snd_soc_component_get_drvdata(component);
++	unsigned int n = as->n;
++
++	switch (cmd) {
++	case SNDRV_PCM_TRIGGER_START:
++		as_write(as, DMA_DSR(n), DSR_CLEAR);
++		as_write(as, DMA_DCM(n), DCM_TIE);
++		as_write(as, DMA_DDA(n), as->desc_dma);
++		as_read(as, DMA_DDA(n));
++		as_update(as, FMT_DFCR(n), DFCR_EN, DFCR_EN);
++		as_write(as, DMA_DCR(n), DCR_CTE);
++		as_write(as, FIFO_FCR(n), FCR_FIFO_EN);
++		return 0;
++	case SNDRV_PCM_TRIGGER_STOP:
++		x2000_as_dma_stop(as);
++		return 0;
++	}
++	return -EINVAL;
++}
++
++static snd_pcm_uframes_t x2000_as_pointer(struct snd_soc_component *component,
++					  struct snd_pcm_substream *substream)
++{
++	struct x2000_as *as = snd_soc_component_get_drvdata(component);
++	struct snd_pcm_runtime *runtime = substream->runtime;
++	u32 pos = as_read(as, DMA_DBA(as->n)) - runtime->dma_addr;
++
++	if (pos >= snd_pcm_lib_buffer_bytes(substream))
++		pos = 0;
++	return bytes_to_frames(runtime, pos);
++}
++
++static int x2000_as_pcm_new(struct snd_soc_component *component,
++			    struct snd_soc_pcm_runtime *rtd)
++{
++	snd_pcm_set_managed_buffer_all(rtd->pcm, SNDRV_DMA_TYPE_DEV, component->dev,
++				       MAX_BUFFER, MAX_BUFFER);
++	return 0;
++}
++
++static const struct snd_soc_component_driver x2000_as_component = {
++	.name		= "x2000-as",
++	.open		= x2000_as_open,
++	.close		= x2000_as_close,
++	.hw_params	= x2000_as_hw_params,
++	.trigger	= x2000_as_trigger,
++	.pointer	= x2000_as_pointer,
++	.pcm_new	= x2000_as_pcm_new,
++};
++
++static int x2000_baic_startup(struct snd_pcm_substream *substream, struct snd_soc_dai *dai)
++{
++	struct x2000_as *as = snd_soc_dai_get_drvdata(dai);
++
++	return clk_prepare_enable(as->clk_baic);
++}
++
++static void x2000_baic_shutdown(struct snd_pcm_substream *substream, struct snd_soc_dai *dai)
++{
++	struct x2000_as *as = snd_soc_dai_get_drvdata(dai);
++
++	clk_disable_unprepare(as->clk_baic);
++}
++
++static int x2000_baic_set_fmt(struct snd_soc_dai *dai, unsigned int fmt)
++{
++	if ((fmt & SND_SOC_DAIFMT_FORMAT_MASK) != SND_SOC_DAIFMT_I2S ||
++	    (fmt & SND_SOC_DAIFMT_INV_MASK) != SND_SOC_DAIFMT_NB_NF ||
++	    (fmt & SND_SOC_DAIFMT_CLOCK_PROVIDER_MASK) != SND_SOC_DAIFMT_BP_FP)
++		return -EINVAL;
++	return 0;
++}
++
++/* 16 or 32 bit clocks a slot, two slots a frame; the BAIC divides its clock by two */
++static int x2000_baic_hw_params(struct snd_pcm_substream *substream,
++				struct snd_pcm_hw_params *params, struct snd_soc_dai *dai)
++{
++	struct x2000_as *as = snd_soc_dai_get_drvdata(dai);
++	unsigned int frame = 2 * (params_width(params) > 16 ? 32 : 16);
++	int ss = x2000_as_sample_size(params_width(params));
++	int ret;
++
++	if (ss < 0 || params_channels(params) != 2)
++		return -EINVAL;
++
++	ret = clk_set_rate(as->clk_baic, 2 * frame * params_rate(params));
++	if (ret)
++		return ret;
++
++	as->tcfg = TCFG_MODE_I2S | FIELD_PREP(TCFG_CHANNEL, 1) | FIELD_PREP(TCFG_SS, ss);
++	as_write(as, BAIC(as->n) + BAIC_TCFG, as->tcfg);
++	as_write(as, BAIC(as->n) + BAIC_TDIV, FIELD_PREP(TDIV_BCLKDIV, 2) |
++		 FIELD_PREP(TDIV_SYNC_DIV, frame / 16 - 1));
++	return 0;
++}
++
++static int x2000_baic_trigger(struct snd_pcm_substream *substream, int cmd, struct snd_soc_dai *dai)
++{
++	struct x2000_as *as = snd_soc_dai_get_drvdata(dai);
++	u32 baic = BAIC(as->n);
++
++	switch (cmd) {
++	case SNDRV_PCM_TRIGGER_START:
++		as_write(as, baic + BAIC_TCFG, as->tcfg | TCFG_MASTER);
++		as_write(as, baic + BAIC_TCTL, TCTL_RST);
++		as_update(as, baic + BAIC_CCR, CCR_TEN, CCR_TEN);
++		return 0;
++	case SNDRV_PCM_TRIGGER_STOP:
++		as_update(as, baic + BAIC_CCR, CCR_TEN, 0);
++		as_write(as, baic + BAIC_TCFG, as->tcfg);
++		return 0;
++	}
++	return -EINVAL;
++}
++
++static const struct snd_soc_dai_ops x2000_baic_ops = {
++	.startup	= x2000_baic_startup,
++	.shutdown	= x2000_baic_shutdown,
++	.set_fmt	= x2000_baic_set_fmt,
++	.hw_params	= x2000_baic_hw_params,
++	.trigger	= x2000_baic_trigger,
++};
++
++static struct snd_soc_dai_driver x2000_baic_dai = {
++	.name = "x2000-baic",
++	.playback = {
++		.stream_name	= "Playback",
++		.channels_min	= 2,
++		.channels_max	= 2,
++		.rates		= SNDRV_PCM_RATE_32000 | SNDRV_PCM_RATE_44100 |
++				  SNDRV_PCM_RATE_48000 | SNDRV_PCM_RATE_88200 |
++				  SNDRV_PCM_RATE_96000 | SNDRV_PCM_RATE_176400 |
++				  SNDRV_PCM_RATE_192000 | SNDRV_PCM_RATE_352800 |
++				  SNDRV_PCM_RATE_384000,
++		.formats	= SNDRV_PCM_FMTBIT_S16_LE | SNDRV_PCM_FMTBIT_S24_LE |
++				  SNDRV_PCM_FMTBIT_S32_LE,
++	},
++	.ops = &x2000_baic_ops,
++};
++
++static int x2000_as_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct x2000_as *as;
++	struct clk *clk;
++	int irq, ret;
++
++	as = devm_kzalloc(dev, sizeof(*as), GFP_KERNEL);
++	if (!as)
++		return -ENOMEM;
++	as->dev = dev;
++	platform_set_drvdata(pdev, as);
++
++	if (of_property_read_u32(dev->of_node, "ingenic,baic", &as->n) || as->n > 4 || as->n == 2)
++		return dev_err_probe(dev, -EINVAL, "no playback BAIC given\n");
++
++	as->base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(as->base))
++		return PTR_ERR(as->base);
++
++	clk = devm_clk_get_enabled(dev, "aic");
++	if (IS_ERR(clk))
++		return dev_err_probe(dev, PTR_ERR(clk), "no aic clock\n");
++	as->clk_baic = devm_clk_get(dev, "baic");
++	if (IS_ERR(as->clk_baic))
++		return dev_err_probe(dev, PTR_ERR(as->clk_baic), "no baic clock\n");
++
++	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
++	if (ret)
++		return ret;
++	as->desc = dmam_alloc_coherent(dev, MAX_PERIODS * sizeof(*as->desc), &as->desc_dma, GFP_KERNEL);
++	if (!as->desc)
++		return -ENOMEM;
++
++	as_write(as, DMA_DGRR, 1);
++	as_write(as, FIFO_FAS(as->n), FIFO_WORDS);
++	as_write(as, DSP_BFCR1, 0xfff);
++	as_write(as, DSP_BFCR2, 0x7fff);
++	as_update(as, BAIC(as->n) + BAIC_TCFG, TCFG_MASTER, 0);
++
++	irq = platform_get_irq(pdev, 0);
++	if (irq < 0)
++		return irq;
++	ret = devm_request_irq(dev, irq, x2000_as_irq, 0, dev_name(dev), as);
++	if (ret)
++		return ret;
++
++	return devm_snd_soc_register_component(dev, &x2000_as_component, &x2000_baic_dai, 1);
++}
++
++static const struct of_device_id x2000_as_of_match[] = {
++	{ .compatible = "ingenic,x2000-as" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, x2000_as_of_match);
++
++static struct platform_driver x2000_as_driver = {
++	.probe = x2000_as_probe,
++	.driver = {
++		.name = "x2000-as",
++		.of_match_table = x2000_as_of_match,
++	},
++};
++module_platform_driver(x2000_as_driver);
++
++MODULE_DESCRIPTION("Ingenic X2000 audio system playback");
++MODULE_LICENSE("GPL");

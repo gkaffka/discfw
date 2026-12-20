@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Thu, 26 Nov 2026 02:40:33 +0100
+Subject: [PATCH] ASoC: cs43130: system sleep through runtime PM
+
+With runtime PM callbacks only, the PM core counts the device as having no
+PM callbacks and marks it active on resume without resuming it; its next
+runtime suspend then disabled supplies it no longer held.
+---
+ sound/soc/codecs/cs43130.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/sound/soc/codecs/cs43130.c b/sound/soc/codecs/cs43130.c
+index c685cda94..d1dbc4da4 100644
+--- a/sound/soc/codecs/cs43130.c
++++ b/sound/soc/codecs/cs43130.c
+@@ -2801,6 +2801,7 @@ static int cs43130_runtime_resume(struct device *dev)
+ }
+ 
+ static const struct dev_pm_ops cs43130_runtime_pm = {
++	SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
+ 	RUNTIME_PM_OPS(cs43130_runtime_suspend, cs43130_runtime_resume, NULL)
+ };
+ 

@@ -1,6 +1,6 @@
 #include "discsys.h"
 
-#include <dirent.h>
+#include <disc/evdev.h>
 #include <disc/settings.h>
 #include <fcntl.h>
 #include <glib-unix.h>
@@ -370,40 +370,26 @@ void keys_simulate(const char *name, const char *p)
 	}
 }
 
-int input_find(const char *name, char *path, size_t len)
+static void use_gpio_keys(void)
 {
-	char p[300], n[64];
-	struct dirent *e;
-	DIR *dir = opendir("/sys/class/input");
-	int found = -1;
+	static const int codes[N_KEYS] = { KEY_PLAYPAUSE, KEY_VOLUMEUP, KEY_VOLUMEDOWN, KEY_POWER };
 
-	while (dir && found && (e = readdir(dir))) {
-		if (strncmp(e->d_name, "event", 5))
-			continue;
-		snprintf(p, sizeof(p), "/sys/class/input/%s/device/name", e->d_name);
-		FILE *f = fopen(p, "r");
-		if (!f)
-			continue;
-		if (fgets(n, sizeof(n), f) && !strncmp(n, name, strlen(name))) {
-			snprintf(path, len, "/dev/input/%s", e->d_name);
-			found = 0;
-		}
-		fclose(f);
-	}
-	if (dir)
-		closedir(dir);
-	return found;
+	for (int i = 0; i < N_KEYS; i++)
+		keys[i] = (struct key){ .name = keys[i].name, .base = { codes[i], -1 }, .klong = -1, .kdouble = -1, .raw = true };
 }
 
 void keys_init(void)
 {
 	char path[64];
+	int kind;
 
 	if (sys.fake_hw)
 		return;
-	if (input_find("x2000_key", path, sizeof(path)) || (key_fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)) < 0) {
+	if ((kind = evdev_find(EVDEV_KEYS, path, sizeof(path))) < 0 || (key_fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)) < 0) {
 		logmsg(LOG_ERR, "key device not found");
 		return;
 	}
+	if (kind)
+		use_gpio_keys();
 	g_unix_fd_add(key_fd, G_IO_IN, on_keys, NULL);
 }

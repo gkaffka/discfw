@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Thu, 26 Nov 2026 03:01:30 +0100
+Subject: [PATCH] pinctrl: ingenic: mask interrupts left armed at probe
+
+A pin the boot loader or a previous kernel left in interrupt mode has no
+handler until a driver requests it; its flag is never acked and the bank
+interrupt fires forever. On the Snowsky Disc, stock leaves the USB-C
+controller's line (PB1) armed: unplugging USB froze the system.
+---
+ drivers/pinctrl/pinctrl-ingenic.c | 16 ++++++++++++++++
+ 1 file changed, 16 insertions(+)
+
+diff --git a/drivers/pinctrl/pinctrl-ingenic.c b/drivers/pinctrl/pinctrl-ingenic.c
+index d25a05da9..4c0a9c1a5 100644
+--- a/drivers/pinctrl/pinctrl-ingenic.c
++++ b/drivers/pinctrl/pinctrl-ingenic.c
+@@ -4418,6 +4418,21 @@ static const struct of_device_id ingenic_gpio_of_matches[] __initconst = {
+ 	{},
+ };
+ 
++/* an interrupt a previous kernel left armed has no handler here: unacked, it would fire forever */
++static int ingenic_gpio_irq_init_hw(struct gpio_chip *gc)
++{
++	struct ingenic_gpio_chip *jzgc = gpiochip_get_data(gc);
++	u32 armed;
++
++	if (!is_soc_or_above(jzgc->jzpc, ID_JZ4770))
++		return 0;
++
++	armed = ingenic_gpio_read_reg(jzgc, JZ4770_GPIO_INT);
++	regmap_write(jzgc->jzpc->map, jzgc->reg_base + REG_SET(GPIO_MSK), armed);
++	regmap_write(jzgc->jzpc->map, jzgc->reg_base + REG_CLEAR(JZ4770_GPIO_FLAG), armed);
++	return 0;
++}
++
+ static int __init ingenic_gpio_probe(struct ingenic_pinctrl *jzpc,
+ 				     struct fwnode_handle *fwnode)
+ {
+@@ -4474,6 +4489,7 @@ static int __init ingenic_gpio_probe(struct ingenic_pinctrl *jzpc,
+ 
+ 	girq = &jzgc->gc.irq;
+ 	gpio_irq_chip_set_chip(girq, &ingenic_gpio_irqchip);
++	girq->init_hw = ingenic_gpio_irq_init_hw;
+ 	girq->parent_handler = ingenic_gpio_irq_handler;
+ 	girq->num_parents = 1;
+ 	girq->parents = devm_kzalloc_objs(dev, *girq->parents, 1);

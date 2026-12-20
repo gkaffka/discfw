@@ -180,6 +180,55 @@ jobs:
             gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches?key=$key&ref=$GITHUB_REF" --jq '"deleted \(.total_count) \(.actions_caches[].key)"' || true
           done
 
+  firmware-mainline:
+    if: github.event_name != 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    permissions:
+      actions: write
+      contents: read
+    env:
+      DISC_ENGINE: docker
+      MAINLINE: 1
+      SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SHA }}
+      - uses: actions/cache/restore@v6
+        with:
+          path: dl
+          key: firmware-mainline-dl-${{ hashFiles('Makefile', 'configs/disc_defconfig', 'package/**', 'patches/buildroot/**', 'mainline/package/**') }}
+          restore-keys: |
+            firmware-mainline-dl-
+            firmware-dl-
+      - id: ccache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.buildroot-ccache
+          key: firmware-mainline-ccache-${{ github.run_id }}
+          restore-keys: firmware-mainline-ccache-
+      - run: mkdir -p ~/.buildroot-ccache && echo 'max_size = 1G' > ~/.buildroot-ccache/ccache.conf
+      - run: scripts/docker-build
+      - run: ls -l output-mainline/images output-mainline/target/usr/lib/discfw/kernel output-mainline/target/usr/lib/discfw/kernel/modules
+      - uses: actions/upload-artifact@v7
+        with:
+          name: discfw-mainline-image
+          path: output-mainline/images/rootfs.squashfs
+          if-no-files-found: error
+      - uses: actions/cache/save@v6
+        with:
+          path: ~/.buildroot-ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
+      - name: delete the cache this run replaced
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OLD_CCACHE: ${{ steps.ccache.outputs.cache-matched-key }}
+        run: |
+          for key in $OLD_CCACHE; do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches?key=$key&ref=$GITHUB_REF" --jq '"deleted \(.total_count) \(.actions_caches[].key)"' || true
+          done
+
   release:
     needs: [flasher-reuse, flasher-check, flasher-macos, flasher-windows, firmware]
     if: ${{ !cancelled() && !failure() }}

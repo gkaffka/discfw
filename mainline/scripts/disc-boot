@@ -1,0 +1,11 @@
+#!/bin/sh
+# From the USB shell: disc-boot rescue (the next boot only: a rescue shell on the stock kernel) | status.
+set -e
+cd "$(dirname "$0")/../.."
+B=/usr/data/discfw/boot
+case "${1:-status}" in
+rescue) cmd="mkdir -p $B && touch $B/rescue && sync && echo rescue at next boot" ;;
+status) cmd="echo running \$(uname -r); ls $B 2> /dev/null; cat /usr/lib/discfw/kernel/version 2> /dev/null" ;;
+*) echo "usage: disc-boot rescue|status" >&2; exit 2 ;;
+esac
+scripts/disc-sh "$cmd"

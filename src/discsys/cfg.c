@@ -193,7 +193,7 @@ int cfg_set(const char *key, const char *val)
 	const char *cur = set_get(key);
 	int r;
 
-	if (!cur)
+	if (!cur || !set_available(set_lookup(key)))
 		return -1;
 	snprintf(old, sizeof(old), "%s", cur);
 	r = set_put(key, val);

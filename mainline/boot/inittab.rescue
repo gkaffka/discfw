@@ -1,0 +1,15 @@
+# Rescue on the stock kernel (see /linuxrc): a USB serial shell, the data partition and hold-Power-to-power-off, nothing else.
+::sysinit:/bin/mount -t proc proc /proc
+::sysinit:/bin/mkdir -p /dev/pts /dev/shm
+::sysinit:/bin/mount -a
+::sysinit:/bin/hostname -F /etc/hostname
+::sysinit:/etc/init.d/S14usbgadget start
+::sysinit:/etc/init.d/S13data start
+::respawn:/usr/lib/discfw/kernel/powerkey
+
+::respawn:/usr/libexec/discfw/usb-getty
+ttyS3::respawn:/sbin/getty -n -l /bin/sh -L ttyS3 115200 vt100
+
+::ctrlaltdel:/sbin/reboot
+::shutdown:/usr/libexec/discfw/reset-if-reboot
+::shutdown:/bin/umount -a -r

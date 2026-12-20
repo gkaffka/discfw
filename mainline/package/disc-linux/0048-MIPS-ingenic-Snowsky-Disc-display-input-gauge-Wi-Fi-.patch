@@ -1,0 +1,301 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Thu, 26 Nov 2026 02:40:35 +0100
+Subject: [PATCH] MIPS: ingenic: Snowsky Disc: display, input, gauge, Wi-Fi
+ wake, DAC power
+
+Panel on DSI with PWM backlight, keys, touch, CW2217, Wi-Fi out-of-band
+interrupt. The output unmute and both amplifiers join the DACs' supply
+chain in the stock order (unmute, 8 ms, amps, 200 ms): they settle while
+the DACs' headphone stages are down, so stream starts no longer click.
+---
+ .../boot/dts/ingenic/fiio-snowsky-disc.dts    | 182 +++++++++++++++---
+ 1 file changed, 152 insertions(+), 30 deletions(-)
+
+diff --git a/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts b/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts
+index 5a05062d7..a46c7fa69 100644
+--- a/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts
++++ b/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts
+@@ -11,6 +11,8 @@
+ /dts-v1/;
+ 
+ #include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/input/input.h>
++#include <dt-bindings/interrupt-controller/irq.h>
+ 
+ #include "x2000.dtsi"
+ 
+@@ -57,6 +59,44 @@ ramoops@8000 {
+ 		};
+ 	};
+ 
++	keys {
++		compatible = "gpio-keys";
++		label = "gpio-keys";
++
++		key-power {
++			label = "power";
++			gpios = <&gpe 31 GPIO_ACTIVE_LOW>;
++			linux,code = <KEY_POWER>;
++			wakeup-source;
++		};
++
++		key-volume-up {
++			label = "volume up";
++			gpios = <&gpb 13 GPIO_ACTIVE_LOW>;
++			linux,code = <KEY_VOLUMEUP>;
++		};
++
++		key-volume-down {
++			label = "volume down";
++			gpios = <&gpb 14 GPIO_ACTIVE_LOW>;
++			linux,code = <KEY_VOLUMEDOWN>;
++		};
++
++		key-play {
++			label = "play";
++			gpios = <&gpb 15 GPIO_ACTIVE_LOW>;
++			linux,code = <KEY_PLAYPAUSE>;
++		};
++	};
++
++	backlight: backlight {
++		compatible = "pwm-backlight";
++		pwms = <&pwm 1 1000000 0>;
++		brightness-levels = <0 40>;
++		num-interpolated-steps = <40>;
++		default-brightness-level = <30>;
++	};
++
+ 	/* the crystals of the two DACs */
+ 	dac_xtal_l: clock-dac-l {
+ 		compatible = "fixed-clock";
+@@ -88,23 +128,34 @@ dac_reset: regulator-dac-reset {
+ 		vin-supply = <&vdd_dac>;
+ 	};
+ 
+-	amp1: audio-amplifier-1 {
+-		compatible = "simple-audio-amplifier";
+-		enable-gpios = <&gpb 9 GPIO_ACTIVE_HIGH>;
+-		sound-name-prefix = "Amp1";
++	/*
++	 * Output mute release and the two amplifiers, in the stock order, as part of the DACs' power: they settle
++	 * while the DACs' headphone stages are still down, which then power up and down into running amplifiers.
++	 */
++	dac_unmute: regulator-dac-unmute {
++		compatible = "regulator-fixed";
++		regulator-name = "dac-unmute";
++		gpio = <&gpb 5 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		startup-delay-us = <8000>;
++		vin-supply = <&dac_reset>;
+ 	};
+ 
+-	amp2: audio-amplifier-2 {
+-		compatible = "simple-audio-amplifier";
+-		enable-gpios = <&gpb 12 GPIO_ACTIVE_HIGH>;
+-		sound-name-prefix = "Amp2";
++	dac_amp1: regulator-dac-amp1 {
++		compatible = "regulator-fixed";
++		regulator-name = "dac-amp1";
++		gpio = <&gpb 9 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		vin-supply = <&dac_unmute>;
+ 	};
+ 
+-	/* the analog mute of the output, released while it plays */
+-	unmute: audio-amplifier-unmute {
+-		compatible = "simple-audio-amplifier";
+-		enable-gpios = <&gpb 5 GPIO_ACTIVE_HIGH>;
+-		sound-name-prefix = "Unmute";
++	dac_amp2: regulator-dac-amp2 {
++		compatible = "regulator-fixed";
++		regulator-name = "dac-amp2";
++		gpio = <&gpb 12 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		startup-delay-us = <200000>;
++		vin-supply = <&dac_amp1>;
+ 	};
+ 
+ 	/* one I2S line, both DACs on it: one link, two codecs */
+@@ -112,19 +163,12 @@ sound {
+ 		compatible = "audio-graph-card2";
+ 		label = "Disc";
+ 		links = <&cpu_port>;
+-		aux-devs = <&amp1>, <&amp2>, <&unmute>;
+ 		widgets = "Headphone", "Headphones";
+ 		routing =
+-			"Amp1 INL", "L HPOUTA",
+-			"Amp1 INL", "L HPOUTB",
+-			"Amp1 INR", "R HPOUTA",
+-			"Amp1 INR", "R HPOUTB",
+-			"Amp2 INL", "Amp1 OUTL",
+-			"Amp2 INR", "Amp1 OUTR",
+-			"Unmute INL", "Amp2 OUTL",
+-			"Unmute INR", "Amp2 OUTR",
+-			"Headphones", "Unmute OUTL",
+-			"Headphones", "Unmute OUTR";
++			"Headphones", "L HPOUTA",
++			"Headphones", "L HPOUTB",
++			"Headphones", "R HPOUTA",
++			"Headphones", "R HPOUTB";
+ 
+ 		multi {
+ 			#address-cells = <1>;
+@@ -205,6 +249,11 @@ pins_i2s3: i2s3 {
+ 		groups = "i2s3-clk-tx", "i2s3-data-tx0";
+ 	};
+ 
++	pins_pwm1: pwm1 {
++		function = "pwm1";
++		groups = "pwm1-c";
++	};
++
+ 	pins_mmc1: mmc1 {
+ 		function = "mmc1";
+ 		groups = "mmc1-1bit", "mmc1-4bit";
+@@ -299,20 +348,34 @@ partition@ad00000 {
+ 	};
+ };
+ 
+-/* CST816T touch controller at 0x15 */
+ &i2c1 {
+ 	clock-frequency = <400000>;
+ 	pinctrl-names = "default";
+ 	pinctrl-0 = <&pins_i2c1>;
+ 	status = "okay";
++
++	touchscreen@15 {
++		compatible = "hynitron,cst816s";
++		reg = <0x15>;
++		interrupt-parent = <&gpc>;
++		interrupts = <21 IRQ_TYPE_EDGE_FALLING>;
++		reset-gpios = <&gpc 22 GPIO_ACTIVE_LOW>;
++		touchscreen-size-x = <360>;
++		touchscreen-size-y = <360>;
++	};
+ };
+ 
+-/* SGM41513 charger at 0x1a, AW35615 Type-C at 0x22, CW2217 fuel gauge at 0x64 */
++/* SGM41513 charger at 0x1a (runs on its own), AW35615 Type-C at 0x22 */
+ &i2c2 {
+ 	clock-frequency = <400000>;
+ 	pinctrl-names = "default";
+ 	pinctrl-0 = <&pins_i2c2>;
+ 	status = "okay";
++
++	fuel-gauge@64 {
++		compatible = "cellwise,cw2217";
++		reg = <0x64>;
++	};
+ };
+ 
+ /* the two CS43131 DACs, dual mono: each drives one channel balanced (A = +, B = -) */
+@@ -335,7 +398,7 @@ dac_l: audio-codec@30 {
+ 		VP-supply = <&vdd_dac>;
+ 		VCP-supply = <&vdd_dac>;
+ 		VD-supply = <&vdd_dac>;
+-		VL-supply = <&dac_reset>;
++		VL-supply = <&dac_amp2>;
+ 
+ 		port {
+ 			dac_l_ep: endpoint {
+@@ -358,7 +421,7 @@ dac_r: audio-codec@32 {
+ 		VP-supply = <&vdd_dac>;
+ 		VCP-supply = <&vdd_dac>;
+ 		VD-supply = <&vdd_dac>;
+-		VL-supply = <&dac_reset>;
++		VL-supply = <&dac_amp2>;
+ 
+ 		port {
+ 			dac_r_ep: endpoint {
+@@ -369,6 +432,60 @@ dac_r_ep: endpoint {
+ 	};
+ };
+ 
++/* the DPU's DPI output into the DSI host, one lane to the ST77916 panel */
++&dpu {
++	status = "okay";
++
++	port {
++		dpu_out: endpoint {
++			remote-endpoint = <&dsi_in>;
++		};
++	};
++};
++
++&dsi {
++	status = "okay";
++
++	ports {
++		#address-cells = <1>;
++		#size-cells = <0>;
++
++		port@0 {
++			reg = <0>;
++			dsi_in: endpoint {
++				remote-endpoint = <&dpu_out>;
++			};
++		};
++
++		port@1 {
++			reg = <1>;
++			dsi_out: endpoint {
++				remote-endpoint = <&panel_in>;
++			};
++		};
++	};
++
++	panel@0 {
++		compatible = "sitronix,st77916";
++		reg = <0>;
++		power-gpios = <&gpb 18 GPIO_ACTIVE_HIGH>;
++		reset-gpios = <&gpb 25 GPIO_ACTIVE_LOW>;
++		backlight = <&backlight>;
++
++		port {
++			panel_in: endpoint {
++				remote-endpoint = <&dsi_out>;
++			};
++		};
++	};
++};
++
++&pwm {
++	pinctrl-names = "default";
++	pinctrl-0 = <&pins_pwm1>;
++	status = "okay";
++};
++
+ /* BAIC3 to the DACs, fed by AS-DMA channel 3; the I2S clock divides EPLL */
+ &audio {
+ 	pinctrl-names = "default";
+@@ -391,14 +508,16 @@ cpu_ep: endpoint {
+ 	};
+ };
+ 
+-/* the AP6212's Wi-Fi half, on SDIO */
++/*
++ * the AP6212's Wi-Fi half, on SDIO; its interrupt comes out of band on PD0, as
++ * on the stock firmware, so the host's clocks can stop between transfers
++ */
+ &msc1 {
+ 	pinctrl-names = "default";
+ 	pinctrl-0 = <&pins_mmc1>, <&pins_clk32k>;
+ 	bus-width = <4>;
+ 	max-frequency = <50000000>;
+ 	cap-sd-highspeed;
+-	cap-sdio-irq;
+ 	non-removable;
+ 	keep-power-in-suspend;
+ 	mmc-pwrseq = <&wifi_pwrseq>;
+@@ -409,6 +528,9 @@ &msc1 {
+ 	wifi@1 {
+ 		compatible = "brcm,bcm43430a1-fmac", "brcm,bcm4329-fmac";
+ 		reg = <1>;
++		interrupt-parent = <&gpd>;
++		interrupts = <0 IRQ_TYPE_LEVEL_HIGH>;
++		interrupt-names = "host-wake";
+ 	};
+ };
+ 

@@ -1,0 +1,78 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Sat, 19 Dec 2026 21:02:30 +0100
+Subject: [PATCH] rtc: jz4740: the scratchpad value may come from the device
+ tree
+
+The driver takes the time as valid only while the hibernate scratchpad register holds 0x12345678, and writes that value with every new time. A boot loader or another kernel on the same board may use another value: the FiiO Snowsky Disc's vendor kernel keeps "RTCV" (0x52544356) there and resets the clock to 2020 when it finds anything else. With ingenic,scratchpad-magic both kernels read and keep the same clock.
+---
+ Documentation/devicetree/bindings/rtc/ingenic,rtc.yaml | 8 ++++++++
+ drivers/rtc/rtc-jz4740.c                               | 8 ++++++--
+ 2 files changed, 14 insertions(+), 2 deletions(-)
+
+diff --git a/Documentation/devicetree/bindings/rtc/ingenic,rtc.yaml b/Documentation/devicetree/bindings/rtc/ingenic,rtc.yaml
+index 5b51b7cb1..d551897db 100644
+--- a/Documentation/devicetree/bindings/rtc/ingenic,rtc.yaml
++++ b/Documentation/devicetree/bindings/rtc/ingenic,rtc.yaml
+@@ -78,6 +78,14 @@ properties:
+       Minimum wakeup pin assertion time
+       (assuming RTC clock at 32 kHz)
+ 
++  ingenic,scratchpad-magic:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    default: 0x12345678
++    description: |
++      Value kept in the hibernate scratchpad register while the counter
++      holds a valid time. Set it to the boot loader's or another kernel's
++      value to share the clock with them.
++
+ required:
+   - compatible
+   - reg
+diff --git a/drivers/rtc/rtc-jz4740.c b/drivers/rtc/rtc-jz4740.c
+index 32c331f3f..7c2d0a90f 100644
+--- a/drivers/rtc/rtc-jz4740.c
++++ b/drivers/rtc/rtc-jz4740.c
+@@ -44,6 +44,7 @@
+ 
+ /* Magic value to enable writes on jz4780 */
+ #define JZ_RTC_WENR_MAGIC	0xA55A
++#define JZ_RTC_SCRATCHPAD_MAGIC	0x12345678
+ 
+ #define JZ_RTC_WAKEUP_FILTER_MASK	0x0000FFE0
+ #define JZ_RTC_RESET_COUNTER_MASK	0x00000FE0
+@@ -66,6 +67,7 @@ struct jz4740_rtc {
+ 	struct clk_hw clk32k;
+ 
+ 	spinlock_t lock;
++	u32 magic;
+ };
+ 
+ static struct device *dev_for_power_off;
+@@ -145,7 +147,7 @@ static int jz4740_rtc_read_time(struct device *dev, struct rtc_time *time)
+ 	uint32_t secs, secs2;
+ 	int timeout = 5;
+ 
+-	if (jz4740_rtc_reg_read(rtc, JZ_REG_RTC_SCRATCHPAD) != 0x12345678)
++	if (jz4740_rtc_reg_read(rtc, JZ_REG_RTC_SCRATCHPAD) != rtc->magic)
+ 		return -EINVAL;
+ 
+ 	/* If the seconds register is read while it is updated, it can contain a
+@@ -177,7 +179,7 @@ static int jz4740_rtc_set_time(struct device *dev, struct rtc_time *time)
+ 	if (ret)
+ 		return ret;
+ 
+-	return jz4740_rtc_reg_write(rtc, JZ_REG_RTC_SCRATCHPAD, 0x12345678);
++	return jz4740_rtc_reg_write(rtc, JZ_REG_RTC_SCRATCHPAD, rtc->magic);
+ }
+ 
+ static int jz4740_rtc_read_alarm(struct device *dev, struct rtc_wkalrm *alrm)
+@@ -350,6 +352,8 @@ static int jz4740_rtc_probe(struct platform_device *pdev)
+ 		return -ENOMEM;
+ 
+ 	rtc->type = (uintptr_t)device_get_match_data(dev);
++	rtc->magic = JZ_RTC_SCRATCHPAD_MAGIC;
++	of_property_read_u32(np, "ingenic,scratchpad-magic", &rtc->magic);
+ 
+ 	irq = platform_get_irq(pdev, 0);
+ 	if (irq < 0)

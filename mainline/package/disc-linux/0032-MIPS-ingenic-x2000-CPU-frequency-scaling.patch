@@ -1,0 +1,174 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Wed, 25 Nov 2026 22:53:08 +0100
+Subject: [PATCH] MIPS: ingenic: x2000: CPU frequency scaling
+
+The CPU clock can be set: its divider (1 to 16 of the source) and the L2
+cache divider in one change-enable write, the L2 cache at half the CPU rate
+above 750 MHz and at the CPU rate below, as Ingenic does it. No voltage
+scaling exists on X2000 boards; the OPPs are APLL dividers 1200 to 200 MHz
+(two threads of double-precision stress at 1200 MHz: 1e5 rounds, no error).
+
+defconfig: cpufreq-dt with the conservative governor by default. schedutil
+holds the top rate on this core even when idle; conservative idles at
+200 MHz and reaches 1200 MHz under load.
+---
+ arch/mips/boot/dts/ingenic/x2000.dtsi    | 35 +++++++++++++++
+ arch/mips/configs/snowsky_disc_defconfig |  9 ++++
+ drivers/clk/ingenic/x2000-cgu.c          | 57 +++++++++++++++++++++++-
+ 3 files changed, 99 insertions(+), 2 deletions(-)
+
+diff --git a/arch/mips/boot/dts/ingenic/x2000.dtsi b/arch/mips/boot/dts/ingenic/x2000.dtsi
+index a8e49b493..bfe2a9ba9 100644
+--- a/arch/mips/boot/dts/ingenic/x2000.dtsi
++++ b/arch/mips/boot/dts/ingenic/x2000.dtsi
+@@ -46,12 +46,47 @@ cpu0: cpu@0 {
+ 			device_type = "cpu";
+ 			compatible = "ingenic,xburst2";
+ 			reg = <0x000>;
++			clocks = <&cgu X2000_CLK_CPU>;
++			operating-points-v2 = <&cpu_opp>;
+ 		};
+ 
+ 		cpu1: cpu@1 {
+ 			device_type = "cpu";
+ 			compatible = "ingenic,xburst2";
+ 			reg = <0x001>;
++			clocks = <&cgu X2000_CLK_CPU>;
++			operating-points-v2 = <&cpu_opp>;
++		};
++	};
++
++	/* dividers of the APLL (1200 MHz); one core voltage for all of them */
++	cpu_opp: opp-table {
++		compatible = "operating-points-v2";
++		opp-shared;
++
++		opp-200000000 {
++			opp-hz = /bits/ 64 <200000000>;
++			clock-latency-ns = <10000>;
++		};
++
++		opp-300000000 {
++			opp-hz = /bits/ 64 <300000000>;
++			clock-latency-ns = <10000>;
++		};
++
++		opp-400000000 {
++			opp-hz = /bits/ 64 <400000000>;
++			clock-latency-ns = <10000>;
++		};
++
++		opp-600000000 {
++			opp-hz = /bits/ 64 <600000000>;
++			clock-latency-ns = <10000>;
++		};
++
++		opp-1200000000 {
++			opp-hz = /bits/ 64 <1200000000>;
++			clock-latency-ns = <10000>;
+ 		};
+ 	};
+ 
+diff --git a/arch/mips/configs/snowsky_disc_defconfig b/arch/mips/configs/snowsky_disc_defconfig
+index 9e87e1543..47ce9ddf4 100644
+--- a/arch/mips/configs/snowsky_disc_defconfig
++++ b/arch/mips/configs/snowsky_disc_defconfig
+@@ -8,6 +8,7 @@ CONFIG_PSI=y
+ # CONFIG_CPU_ISOLATION is not set
+ CONFIG_IKCONFIG=y
+ CONFIG_IKCONFIG_PROC=y
++CONFIG_UCLAMP_TASK=y
+ CONFIG_CGROUPS=y
+ CONFIG_BLK_DEV_INITRD=y
+ CONFIG_INITRAMFS_SOURCE="../os/board/disc-mainline/initramfs/initramfs.list"
+@@ -23,6 +24,14 @@ CONFIG_CPU_MIPS32_R5=y
+ CONFIG_ZBOOT_LOAD_ADDRESS=0xffffffff80f00000
+ CONFIG_SMP=y
+ CONFIG_PM=y
++CONFIG_CPU_FREQ=y
++CONFIG_CPU_FREQ_STAT=y
++CONFIG_CPU_FREQ_DEFAULT_GOV_CONSERVATIVE=y
++CONFIG_CPU_FREQ_GOV_POWERSAVE=y
++CONFIG_CPU_FREQ_GOV_USERSPACE=y
++CONFIG_CPU_FREQ_GOV_ONDEMAND=y
++CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y
++CONFIG_CPUFREQ_DT=y
+ # CONFIG_SECCOMP is not set
+ # CONFIG_STACKPROTECTOR is not set
+ # CONFIG_GCC_PLUGINS is not set
+diff --git a/drivers/clk/ingenic/x2000-cgu.c b/drivers/clk/ingenic/x2000-cgu.c
+index d95cc1726..4fe0a0ef0 100644
+--- a/drivers/clk/ingenic/x2000-cgu.c
++++ b/drivers/clk/ingenic/x2000-cgu.c
+@@ -496,6 +496,49 @@ static const struct clk_ops x2000_cpccr_div_ops = {
+ 	.recalc_rate	= x2000_cpccr_div_recalc_rate,
+ };
+ 
++/*
++ * The CPU's rate is set by its divider alone, 1 to 16 of the source, with the
++ * L2 cache's divider in the same write: the L2 cache runs at half the CPU's
++ * rate above 750 MHz and at the CPU's rate below, as Ingenic's code has it.
++ */
++#define X2000_L2_MAX_HZ		750000000UL
++
++static unsigned int x2000_cpu_div(unsigned long rate, unsigned long parent_rate)
++{
++	return clamp(DIV_ROUND_UP(parent_rate, rate), 1UL, 16UL);
++}
++
++static int x2000_cpu_determine_rate(struct clk_hw *hw, struct clk_rate_request *req)
++{
++	req->rate = req->best_parent_rate / x2000_cpu_div(req->rate, req->best_parent_rate);
++	return 0;
++}
++
++static int x2000_cpu_set_rate(struct clk_hw *hw, unsigned long rate, unsigned long parent_rate)
++{
++	unsigned int n = x2000_cpu_div(rate, parent_rate);
++	unsigned int l2 = parent_rate / n > X2000_L2_MAX_HZ ? 2 * n : n;
++	unsigned long flags;
++	u32 cpccr;
++
++	if (l2 > 16)
++		return -EINVAL;
++
++	spin_lock_irqsave(&cgu->lock, flags);
++	cpccr = readl(cgu->base + CGU_REG_CPCCR) & ~(CPCCR_L2CDIV_MASK | CPCCR_CDIV_MASK);
++	cpccr |= FIELD_PREP(CPCCR_L2CDIV_MASK, l2 - 1) | FIELD_PREP(CPCCR_CDIV_MASK, n - 1);
++	x2000_cpccr_write(cpccr, true);
++	spin_unlock_irqrestore(&cgu->lock, flags);
++
++	return 0;
++}
++
++static const struct clk_ops x2000_cpu_ops = {
++	.recalc_rate	= x2000_cpccr_div_recalc_rate,
++	.determine_rate	= x2000_cpu_determine_rate,
++	.set_rate	= x2000_cpu_set_rate,
++};
++
+ /*
+  * The power switches of four blocks, in the LCR register: a set control bit
+  * (31 down to 28) switches a block off, and its state bit (27 down to 24)
+@@ -661,8 +704,18 @@ static const struct ingenic_cgu_clk_info x2000_cgu_clocks[] = {
+ 	 * buses' own gates (CLKGR0 bits 28 and 29) are not described.
+ 	 */
+ 
+-	[X2000_CLK_CPU] = X2000_CPCCR_DIV("cpu", X2000_CLK_CPUMUX),
+-	[X2000_CLK_L2CACHE] = X2000_CPCCR_DIV("l2cache", X2000_CLK_CPUMUX),
++	[X2000_CLK_CPU] = {
++		"cpu", CGU_CLK_CUSTOM,
++		.flags = CLK_IS_CRITICAL,
++		.parents = { X2000_CLK_CPUMUX, -1, -1, -1 },
++		.custom = { &x2000_cpu_ops },
++	},
++	[X2000_CLK_L2CACHE] = {
++		"l2cache", CGU_CLK_CUSTOM,
++		.flags = CLK_IS_CRITICAL | CLK_GET_RATE_NOCACHE,
++		.parents = { X2000_CLK_CPUMUX, -1, -1, -1 },
++		.custom = { &x2000_cpccr_div_ops },
++	},
+ 
+ 	[X2000_CLK_AHB0MUX] = {
+ 		"ahb0_mux", CGU_CLK_MUX,

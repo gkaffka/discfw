@@ -1,0 +1,173 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Thu, 26 Nov 2026 02:40:34 +0100
+Subject: [PATCH] MIPS: xburst2: CPU hotplug
+
+A dead CPU parks in a wait loop on its mailbox instead of being reset:
+restarting a stopped XBurst2 thread hangs the SoC. Bringing it back
+points the mailbox at the secondary entry again. Needed for suspend.
+---
+ arch/mips/ingenic/Kconfig      |  6 ++-
+ arch/mips/kernel/smp-xburst2.c | 84 ++++++++++++++++++++++++++++++++--
+ 2 files changed, 84 insertions(+), 6 deletions(-)
+
+diff --git a/arch/mips/ingenic/Kconfig b/arch/mips/ingenic/Kconfig
+index 254339703..9e321de81 100644
+--- a/arch/mips/ingenic/Kconfig
++++ b/arch/mips/ingenic/Kconfig
+@@ -83,16 +83,18 @@ config MACH_X1830
+ 
+ # The X2000's CPU is an XBurst2: two CPUs that are threads of one core, of
+ # MIPS32 release 5 without ERETNC. What its CPU feature overrides say holds
+-# for it alone, so it is not part of the generic board's kernel. No CPU
+-# hotplug: see arch/mips/kernel/smp-xburst2.c.
++# for it alone, so it is not part of the generic board's kernel. CPU hotplug
++# parks a thread instead of resetting it: see arch/mips/kernel/smp-xburst2.c.
+ config MACH_X2000
+ 	bool
++	select GENERIC_IRQ_MIGRATION if HOTPLUG_CPU
+ 	select HARDIRQS_SW_RESEND
+ 	select MIPS_O32_FP64_SUPPORT
+ 	select SMP_UP if SMP
+ 	select SYS_HAS_CPU_MIPS32_R2
+ 	select SYS_HAS_CPU_MIPS32_R5
+ 	select SYS_SUPPORTS_HIGHMEM
++	select SYS_SUPPORTS_HOTPLUG_CPU
+ 	select SYS_SUPPORTS_SMP
+ 	select WEAK_ORDERING
+ 	select WEAK_REORDERING_BEYOND_LLSC
+diff --git a/arch/mips/kernel/smp-xburst2.c b/arch/mips/kernel/smp-xburst2.c
+index 0267624d4..720bc94b7 100644
+--- a/arch/mips/kernel/smp-xburst2.c
++++ b/arch/mips/kernel/smp-xburst2.c
+@@ -9,13 +9,14 @@
+  * From the SMP code of Ingenic's SDK kernel (arch/mips/xburst2/core/smp.c),
+  * without its operations for taking a CPU offline: on the Creality K1 that
+  * code stops a CPU, but the machine freezes when the CPU's reset is released
+- * again, so a CPU that went offline could not come back. How a thread of this
+- * core is restarted while the other runs is not known, and the X2000 does not
+- * offer CPU hotplug until it is. A CPU parked in a loop by the loader that
+- * started this kernel is taken over without a reset.
++ * again, so a CPU that went offline could not come back. Here an offline CPU is
++ * not reset but parked, and so is a CPU that the loader that started this
++ * kernel left in a loop: both are started through their mailbox.
+  */
+ 
+ #include <linux/bits.h>
++#include <linux/cpu.h>
++#include <linux/irq.h>
+ #include <linux/cpumask.h>
+ #include <linux/gfp.h>
+ #include <linux/init.h>
+@@ -25,6 +26,7 @@
+ #include <linux/of_address.h>
+ #include <linux/of_irq.h>
+ #include <linux/printk.h>
++#include <linux/sched/hotplug.h>
+ #include <linux/sched/task_stack.h>
+ #include <linux/smp.h>
+ #include <linux/spinlock.h>
+@@ -66,8 +68,15 @@ static struct {
+ 	unsigned long entry;	/* the start code */
+ 	unsigned long sp, gp;	/* of the CPU that is being started */
+ 	unsigned long parked;	/* CPUs out of reset, waiting in discjump's loop */
++	unsigned long dead;	/* CPUs offline, waiting in play_dead() */
++	bool go[NR_CPUS];	/* sends a CPU in play_dead() to the start code */
+ } xburst2_smp;
+ 
++static void ccu_clear(unsigned int reg, unsigned int cpu)
++{
++	writel(readl(xburst2_smp.ccu + reg) & ~BIT(cpu), xburst2_smp.ccu + reg);
++}
++
+ static void ccu_set(unsigned int reg, unsigned int cpu)
+ {
+ 	writel(readl(xburst2_smp.ccu + reg) | BIT(cpu), xburst2_smp.ccu + reg);
+@@ -249,6 +258,16 @@ static int xburst2_boot_secondary(int cpu, struct task_struct *idle)
+ {
+ 	u32 reset;
+ 
++	if (xburst2_smp.dead & BIT(cpu)) {
++		xburst2_smp.sp = __KSTK_TOS(idle);
++		xburst2_smp.gp = (unsigned long)task_thread_info(idle);
++		xburst2_smp.dead &= ~BIT(cpu);
++		wmb();
++		WRITE_ONCE(xburst2_smp.go[cpu], true);
++		writel(1, xburst2_smp.ccu + CCU_MBR(cpu));
++		return 0;
++	}
++
+ 	if (xburst2_smp.parked & BIT(cpu)) {
+ 		xburst2_smp.sp = __KSTK_TOS(idle);
+ 		xburst2_smp.gp = (unsigned long)task_thread_info(idle);
+@@ -299,6 +318,59 @@ static void xburst2_smp_finish(void)
+ 	local_irq_enable();
+ }
+ 
++#ifdef CONFIG_HOTPLUG_CPU
++/*
++ * A reset of a thread while the other runs hangs the SoC, so an offline CPU
++ * is not reset: it waits in play_dead() with interrupts disabled and only its
++ * mailbox let through to it. XBurst2 leaves "wait" for a pending interrupt
++ * even when it is not enabled; the mailbox write of boot_secondary() is one.
++ */
++static int xburst2_cpu_disable(void)
++{
++	unsigned int cpu = smp_processor_id();
++
++	if (!cpu)
++		return -EBUSY;
++
++	set_cpu_online(cpu, false);
++	calculate_cpu_foreign_map();
++	irq_migrate_all_off_this_cpu();
++	ccu_clear(CCU_PIMR, cpu);
++	ccu_clear(CCU_OIMR, cpu);
++	return 0;
++}
++
++static void xburst2_cpu_die(unsigned int cpu)
++{
++}
++
++void play_dead(void)
++{
++	unsigned int cpu = smp_processor_id();
++	void (*start)(void) = (void *)CKSEG1ADDR(xburst2_smp.entry);
++
++	local_irq_disable();
++	idle_task_exit();
++	WRITE_ONCE(xburst2_smp.go[cpu], false);
++	xburst2_smp.dead |= BIT(cpu);
++	cpuhp_ap_report_dead();
++
++	while (!READ_ONCE(xburst2_smp.go[cpu])) {
++		writel(0, xburst2_smp.ccu + CCU_MBR(cpu));
++		__asm__ __volatile__(
++		"	.set	push		\n"
++		"	.set	arch=r4000	\n"
++		"	sync			\n"
++		"	wait			\n"
++		"	.set	pop		\n"
++		: : : "memory");
++	}
++	writel(0, xburst2_smp.ccu + CCU_MBR(cpu));
++	start();
++	unreachable();
++}
++#endif
++
+ static const struct plat_smp_ops xburst2_smp_ops = {
+ 	.send_ipi_single	= xburst2_send_ipi_single,
+ 	.send_ipi_mask		= xburst2_send_ipi_mask,
+@@ -307,6 +379,10 @@ static const struct plat_smp_ops xburst2_smp_ops = {
+ 	.boot_secondary		= xburst2_boot_secondary,
+ 	.smp_setup		= xburst2_smp_setup,
+ 	.prepare_cpus		= xburst2_prepare_cpus,
++#ifdef CONFIG_HOTPLUG_CPU
++	.cpu_disable		= xburst2_cpu_disable,
++	.cpu_die		= xburst2_cpu_die,
++#endif
+ };
+ 
+ int __init register_xburst2_smp_ops(void)

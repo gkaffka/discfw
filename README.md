@@ -50,7 +50,7 @@ Primary features:
 2. **Stability.** Bluetooth connects on the first try. Playback does not stop at random after the first track. Gapless playback has no gaps. Many other small bugs and problems are fixed.
 3. **Functions.** Better navigation in folders and better playlist management. An EQ preset for each output, a Bluetooth codec for each set of headphones, and many saved Wi-Fi networks. The hardware of the player is powerful. It can do much more than the stock firmware does.
 4. **Open source.** All the source code is in this repository, and it is easy to change. Some proprietary blobs remain. The player loads them from its recovery partition at boot. Refer to [Blobs and stock firmware](#blobs-and-stock-firmware).
-5. **Final goal: the newest mainline Linux kernel and 100% open source.** A Linux 7.4 port almost works: [docs/MAINLINE.md](docs/MAINLINE.md). The goal is to replace as many blobs as possible with open-source drivers.
+5. **Final goal: the newest mainline Linux kernel and 100% open source.** A Linux 7.4 port almost works, and the same tree builds it (`make MAINLINE=1`): [docs/MAINLINE.md](docs/MAINLINE.md). The goal is to replace as many blobs as possible with open-source drivers.
 
 ## Install
 
@@ -253,7 +253,7 @@ The 2 projects keep FiiO's kernel and write only `mtd2`. Thus, you go back to th
 - [docs/STOCK_KERNEL.md](docs/STOCK_KERNEL.md): how discfw uses the stock kernel, the kernel bugs and their workarounds, and the blob list.
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): the build, the write with scripts, the source layout, the flash partitions and the design. Also: nightly builds, tests without a write to the NAND, the PC build, tests on the player, and the roadmap.
 - [docs/BATTERY.md](docs/BATTERY.md): the battery current of the stock firmware and of discfw, and why the stock firmware uses more current.
-- [docs/MAINLINE.md](docs/MAINLINE.md): the parked Linux 7.4 port on the branch `kernel-74`.
+- [docs/MAINLINE.md](docs/MAINLINE.md): the Linux 7.4 port (`make MAINLINE=1`), not released.
 - [flasher-app/README.md](flasher-app/README.md): `discfw-flasher`, the flasher app for the PC, and its mask-ROM writer.
 
 ## License

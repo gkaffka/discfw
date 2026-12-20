@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Wed, 25 Nov 2026 20:00:25 +0100
+Subject: [PATCH] MIPS: ingenic: x2000: add the SFC
+
+(cherry picked from commit 71638bbc02b93dcea54e6fa28585b7262ee12245)
+---
+ arch/mips/boot/dts/ingenic/x2000.dtsi | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/arch/mips/boot/dts/ingenic/x2000.dtsi b/arch/mips/boot/dts/ingenic/x2000.dtsi
+index 248270910..6afaa0323 100644
+--- a/arch/mips/boot/dts/ingenic/x2000.dtsi
++++ b/arch/mips/boot/dts/ingenic/x2000.dtsi
+@@ -468,6 +468,17 @@ msc2: mmc@13490000 {
+ 			status = "disabled";
+ 		};
+ 
++		sfc: spi@13440000 {
++			compatible = "ingenic,x2000-sfc";
++			reg = <0x13440000 0x10000>;
++			#address-cells = <1>;
++			#size-cells = <0>;
++			interrupt-parent = <&intc>;
++			interrupts = <IRQ_SFC>;
++			clocks = <&cgu X2000_CLK_SFC>;
++			status = "disabled";
++		};
++
+ 		otg: otg@13500000 {
+ 			compatible = "ingenic,x2000-otg";
+ 			reg = <0x13500000 0x40000>;

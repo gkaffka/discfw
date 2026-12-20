@@ -3,6 +3,7 @@
 #include <disc/conn.h>
 #include <disc/eq.h>
 #include <disc/kv.h>
+#include <disc/paths.h>
 #include <disc/settings.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -97,8 +98,10 @@ static void build(struct outs *o)
 	o->n = 0;
 	o->rows[o->n++] = O_JACK35;
 	o->rows[o->n++] = O_JACK44;
-	o->rows[o->n++] = O_SPDIF;
-	o->rows[o->n++] = O_USB;
+	if (disc_has("spdif"))
+		o->rows[o->n++] = O_SPDIF;
+	if (disc_has("usbhost"))
+		o->rows[o->n++] = O_USB;
 	o->rows[o->n++] = O_BT;
 	if (o->bt.name[0])
 		o->rows[o->n++] = O_BTDEV;

@@ -1,0 +1,198 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Wed, 25 Nov 2026 22:27:04 +0100
+Subject: [PATCH] clk: ingenic: x2000: the audio clocks
+
+I2S0..3: a source (SCLKA or EPLL), an enable bit and a fraction M/N with M in
+9 and N in 20 bits; the register after each one follows N by itself. BAIC0..3:
+their gates in CLKGR1. A rate request never reaches EPLL.
+---
+ drivers/clk/ingenic/x2000-cgu.c               | 128 ++++++++++++++++++
+ include/dt-bindings/clock/ingenic,x2000-cgu.h |   8 ++
+ 2 files changed, 136 insertions(+)
+
+diff --git a/drivers/clk/ingenic/x2000-cgu.c b/drivers/clk/ingenic/x2000-cgu.c
+index f8a5c20f5..d95cc1726 100644
+--- a/drivers/clk/ingenic/x2000-cgu.c
++++ b/drivers/clk/ingenic/x2000-cgu.c
+@@ -17,6 +17,7 @@
+ #include <linux/io.h>
+ #include <linux/iopoll.h>
+ #include <linux/of.h>
++#include <linux/rational.h>
+ 
+ #include <dt-bindings/clock/ingenic,x2000-cgu.h>
+ 
+@@ -47,6 +48,10 @@
+ #define CGU_REG_MSC1CDR		0xa4
+ #define CGU_REG_MSC2CDR		0xa8
+ #define CGU_REG_CPCSR		0xd4
++#define CGU_REG_I2S0CDR		0x60
++#define CGU_REG_I2S1CDR		0x7c
++#define CGU_REG_I2S2CDR		0x84
++#define CGU_REG_I2S3CDR		0x8c
+ #define CGU_REG_MACTXCDR1	0xdc
+ 
+ /* bits within the CPCCR register */
+@@ -322,6 +327,111 @@ static void x2000_pll_disable(struct clk_hw *hw)
+ 	spin_unlock_irqrestore(&cgu->lock, flags);
+ }
+ 
++/*
++ * The audio clocks: a source (bit 30: SCLKA or EPLL), an enable (bit 29) and a
++ * fraction, rate = parent * M / N with M in bits 28:20 and N in bits 19:0. The
++ * register after each one (I2SnCDR1) follows N by itself.
++ */
++#define I2SCDR_EPLL	BIT(30)
++#define I2SCDR_EN	BIT(29)
++#define I2SCDR_M	GENMASK(28, 20)
++#define I2SCDR_N	GENMASK(19, 0)
++
++static void __iomem *x2000_i2s_reg(struct clk_hw *hw)
++{
++	static const u8 cdr[] = {
++		CGU_REG_I2S0CDR, CGU_REG_I2S1CDR, CGU_REG_I2S2CDR, CGU_REG_I2S3CDR,
++	};
++
++	return cgu->base + cdr[to_ingenic_clk(hw)->idx - X2000_CLK_I2S0];
++}
++
++static void x2000_i2s_update(struct clk_hw *hw, u32 mask, u32 val)
++{
++	void __iomem *reg = x2000_i2s_reg(hw);
++	unsigned long flags;
++
++	spin_lock_irqsave(&cgu->lock, flags);
++	writel((readl(reg) & ~mask) | val, reg);
++	spin_unlock_irqrestore(&cgu->lock, flags);
++}
++
++static u8 x2000_i2s_get_parent(struct clk_hw *hw)
++{
++	return !!(readl(x2000_i2s_reg(hw)) & I2SCDR_EPLL);
++}
++
++static int x2000_i2s_set_parent(struct clk_hw *hw, u8 idx)
++{
++	x2000_i2s_update(hw, I2SCDR_EPLL, idx ? I2SCDR_EPLL : 0);
++	return 0;
++}
++
++static unsigned long x2000_i2s_recalc_rate(struct clk_hw *hw, unsigned long parent_rate)
++{
++	u32 ctl = readl(x2000_i2s_reg(hw));
++	u32 n = FIELD_GET(I2SCDR_N, ctl);
++
++	return n ? div_u64((u64)parent_rate * FIELD_GET(I2SCDR_M, ctl), n) : 0;
++}
++
++static void x2000_i2s_fraction(unsigned long rate, unsigned long parent_rate,
++			       unsigned long *m, unsigned long *n)
++{
++	rational_best_approximation(rate, parent_rate, FIELD_MAX(I2SCDR_M),
++				    FIELD_MAX(I2SCDR_N), m, n);
++	if (!*m)
++		*m = 1;
++	if (*n < 2 * *m)
++		*n = 2 * *m;
++}
++
++static int x2000_i2s_determine_rate(struct clk_hw *hw, struct clk_rate_request *req)
++{
++	unsigned long m, n;
++
++	x2000_i2s_fraction(req->rate, req->best_parent_rate, &m, &n);
++	req->rate = div_u64((u64)req->best_parent_rate * m, n);
++	return 0;
++}
++
++static int x2000_i2s_set_rate(struct clk_hw *hw, unsigned long rate, unsigned long parent_rate)
++{
++	unsigned long m, n;
++
++	x2000_i2s_fraction(rate, parent_rate, &m, &n);
++	x2000_i2s_update(hw, I2SCDR_M | I2SCDR_N,
++			 FIELD_PREP(I2SCDR_M, m) | FIELD_PREP(I2SCDR_N, n));
++	return 0;
++}
++
++static int x2000_i2s_enable(struct clk_hw *hw)
++{
++	x2000_i2s_update(hw, I2SCDR_EN, I2SCDR_EN);
++	return 0;
++}
++
++static void x2000_i2s_disable(struct clk_hw *hw)
++{
++	x2000_i2s_update(hw, I2SCDR_EN, 0);
++}
++
++static int x2000_i2s_is_enabled(struct clk_hw *hw)
++{
++	return !!(readl(x2000_i2s_reg(hw)) & I2SCDR_EN);
++}
++
++static const struct clk_ops x2000_i2s_ops = {
++	.get_parent	= x2000_i2s_get_parent,
++	.set_parent	= x2000_i2s_set_parent,
++	.recalc_rate	= x2000_i2s_recalc_rate,
++	.determine_rate	= x2000_i2s_determine_rate,
++	.set_rate	= x2000_i2s_set_rate,
++	.enable		= x2000_i2s_enable,
++	.disable	= x2000_i2s_disable,
++	.is_enabled	= x2000_i2s_is_enabled,
++};
++
+ /* The CPU runs on it: its rate can be set, and the clock core cannot switch it */
+ static const struct clk_ops x2000_apll_ops = {
+ 	.recalc_rate	= x2000_pll_recalc_rate,
+@@ -451,6 +561,13 @@ static const struct clk_ops x2000_pwr_ops = {
+ 		.gate = { _reg, _bit },					\
+ 	}
+ 
++#define X2000_I2S(_name)						\
++	{								\
++		_name, CGU_CLK_CUSTOM,					\
++		.parents = { X2000_CLK_SCLKA, X2000_CLK_EPLL, -1, -1 },	\
++		.custom = { &x2000_i2s_ops },				\
++	}
++
+ /* A divider of a peripheral: source in bits 31:30, change enable, busy, stop */
+ #define X2000_PERIPH_PARENTS						\
+ 	.parents = { X2000_CLK_SCLKA, X2000_CLK_MPLL, X2000_CLK_EPLL, -1 }
+@@ -762,6 +879,17 @@ static const struct ingenic_cgu_clk_info x2000_cgu_clocks[] = {
+ 	[X2000_CLK_ISP1_PWR] = X2000_PWR("isp1_pwr", X2000_CLK_ISP1),
+ 	[X2000_CLK_FELIX_PWR] = X2000_PWR("felix_pwr", X2000_CLK_FELIX),
+ 	[X2000_CLK_HELIX_PWR] = X2000_PWR("helix_pwr", X2000_CLK_HELIX),
++
++	/* Audio */
++
++	[X2000_CLK_I2S0] = X2000_I2S("i2s0"),
++	[X2000_CLK_I2S1] = X2000_I2S("i2s1"),
++	[X2000_CLK_I2S2] = X2000_I2S("i2s2"),
++	[X2000_CLK_I2S3] = X2000_I2S("i2s3"),
++	[X2000_CLK_BAIC0] = X2000_GATE("baic0", X2000_CLK_I2S0, CGU_REG_CLKGR1, 8),
++	[X2000_CLK_BAIC1] = X2000_GATE("baic1", X2000_CLK_I2S1, CGU_REG_CLKGR1, 9),
++	[X2000_CLK_BAIC2] = X2000_GATE("baic2", X2000_CLK_I2S2, CGU_REG_CLKGR1, 10),
++	[X2000_CLK_BAIC3] = X2000_GATE("baic3", X2000_CLK_I2S3, CGU_REG_CLKGR1, 11),
+ };
+ 
+ static void __init x2000_cgu_init(struct device_node *np)
+diff --git a/include/dt-bindings/clock/ingenic,x2000-cgu.h b/include/dt-bindings/clock/ingenic,x2000-cgu.h
+index ea28366b1..9e7eecc2f 100644
+--- a/include/dt-bindings/clock/ingenic,x2000-cgu.h
++++ b/include/dt-bindings/clock/ingenic,x2000-cgu.h
+@@ -93,5 +93,13 @@
+ #define X2000_CLK_ISP1_PWR	77
+ #define X2000_CLK_FELIX_PWR	78
+ #define X2000_CLK_HELIX_PWR	79
++#define X2000_CLK_I2S0		80
++#define X2000_CLK_I2S1		81
++#define X2000_CLK_I2S2		82
++#define X2000_CLK_I2S3		83
++#define X2000_CLK_BAIC0		84
++#define X2000_CLK_BAIC1		85
++#define X2000_CLK_BAIC2		86
++#define X2000_CLK_BAIC3		87
+ 
+ #endif /* __DT_BINDINGS_CLOCK_INGENIC_X2000_CGU_H__ */

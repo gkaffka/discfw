@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Wed, 25 Nov 2026 23:03:35 +0100
+Subject: [PATCH] MIPS: ingenic: Snowsky Disc: userdata writable
+
+NAND writes on the X2000 SFC tested in a scratch range of the rootfs partition:
+3 passes of erase, write, read back over 32 MiB without a difference (3.4 MB/s
+write, 10.6 MB/s read, ECC corrected 32 bits, none failed), then UBI and UBIFS
+on it. userdata written from here mounts on the stock kernel and reads back.
+---
+ arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts | 8 +++-----
+ 1 file changed, 3 insertions(+), 5 deletions(-)
+
+diff --git a/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts b/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts
+index d9260129f..5a05062d7 100644
+--- a/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts
++++ b/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts
+@@ -228,10 +228,9 @@ pins_sfc: sfc {
+ };
+ 
+ /*
+- * 256 MiB of SPI-NAND, laid out as the stock firmware has it. All of it is
+- * read-only here: the boot loader reads kernel or kernel2 as "ota" says,
+- * and the stock system mounts rootfs (squashfs, written around bad blocks)
+- * and userdata (UBI).
++ * 256 MiB of SPI-NAND, laid out as the stock firmware has it. Only userdata
++ * (UBI) is writable: the boot loader reads kernel or kernel2 as "ota" says,
++ * and rootfs is a squashfs written around bad blocks.
+  */
+ &sfc {
+ 	pinctrl-names = "default";
+@@ -295,7 +294,6 @@ partition@ac00000 {
+ 			partition@ad00000 {
+ 				label = "userdata";
+ 				reg = <0x0ad00000 0x05300000>;
+-				read-only;
+ 			};
+ 		};
+ 	};

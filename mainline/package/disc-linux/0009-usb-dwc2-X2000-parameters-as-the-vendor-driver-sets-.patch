@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ondrej Zalesky <o.zalesky@gmail.com>
+Date: Wed, 25 Nov 2026 21:04:25 +0100
+Subject: [PATCH] usb: dwc2: X2000 parameters as the vendor driver sets them
+
+Squashed from datel-os/k1-linux 839963f38 (6.18.63) and carried to v7.4.
+---
+ drivers/usb/dwc2/params.c | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/drivers/usb/dwc2/params.c b/drivers/usb/dwc2/params.c
+index 091bfcfef..1a4f13189 100644
+--- a/drivers/usb/dwc2/params.c
++++ b/drivers/usb/dwc2/params.c
+@@ -95,6 +95,17 @@ static void dwc2_set_x2000_params(struct dwc2_hsotg *hsotg)
+ 	p->phy_utmi_width = 16;
+ 	p->activate_ingenic_overcurrent_detection =
+ 		!device_property_read_bool(hsotg->dev, "disable-over-current");
++
++	if (IS_ENABLED(CONFIG_MACH_X2000)) {
++		/* As the SDK's driver for this controller sets it */
++		p->ahbcfg = GAHBCFG_HBSTLEN_INCR16 << GAHBCFG_HBSTLEN_SHIFT;
++		/*
++		 * The SDK's driver never writes PCGCTL: it neither gates the
++		 * clocks nor powers the core down when the bus is suspended.
++		 */
++		p->power_down = DWC2_POWER_DOWN_PARAM_NONE;
++		p->no_clock_gating = true;
++	}
+ }
+ 
+ static void dwc2_set_s3c6400_params(struct dwc2_hsotg *hsotg)

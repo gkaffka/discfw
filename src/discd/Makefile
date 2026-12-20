@@ -5,8 +5,8 @@ DESTDIR ?=
 
 all: discd discctl discreset discflash discuac libdisc_hook.so libasound_module_pcm_disc_eq.so
 
-discd: discd.c power.c power.h jack.c jack.h usbhost.c usbhost.h cs43131_ioctl.h
-	$(CC) $(CFLAGS) -o $@ discd.c power.c jack.c usbhost.c $(LDFLAGS) -ldisc -lasound
+discd: discd.c power.c power.h jack.c jack.h usbhost.c usbhost.h dac.h dac_ioctl.c dac_alsa.c cs43131_ioctl.h
+	$(CC) $(CFLAGS) -o $@ discd.c power.c jack.c usbhost.c dac_ioctl.c dac_alsa.c $(LDFLAGS) -ldisc -lasound
 
 test/test_usbhost: test/test_usbhost.c usbhost.c usbhost.h power.h
 	$(CC) $(CFLAGS) -DHW_ROOT='"test/usbhost-root"' -o $@ test/test_usbhost.c usbhost.c $(LDFLAGS) -ldisc -lasound

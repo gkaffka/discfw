@@ -1,0 +1,5 @@
+config BR2_PACKAGE_DISCJUMP
+	bool "discjump"
+	help
+	  Loads a kernel from the running stock kernel and jumps to it:
+	  a freestanding module for the stock 4.4.94 kernel.

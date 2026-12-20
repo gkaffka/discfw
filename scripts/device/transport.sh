@@ -1,7 +1,8 @@
 #!/bin/sh
 # On-device: gapless same-format transition, seek, rapid pause/resume, stop/play. Usage: transport.sh CORPUS_DIR
 M="mpc -h /run/mpd.sock"
-S=/proc/asound/card0/pcm3p/sub0
+. /usr/lib/discfw/kernel.sh
+S=$DAC_PCM
 c=${1:-/tmp/corpus}
 pass=0
 fail=0

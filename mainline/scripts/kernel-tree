@@ -1,0 +1,20 @@
+#!/bin/sh
+# A git tree of the Disc kernel for development: the tarball disc-linux builds from (tag v<version>) with the
+# package's patches as commits. Work there, try it with disc-ml, then kernel-export. Usage: kernel-tree [DIR]
+set -e
+cd "$(dirname "$0")/../.."
+OS=$PWD
+D=${1:-$OS/../linux}
+V=$(sed -n 's/^DISC_LINUX_VERSION = //p' mainline/package/disc-linux/disc-linux.mk)
+T=dl/disc-linux/linux-$V.tar.gz
+[ -f "$T" ] || make MAINLINE=1 br-disc-linux-source
+[ ! -e "$D" ] || { echo "$D exists" >&2; exit 1; }
+mkdir -p "$D"
+tar -xzf "$T" -C "$D" --strip-components=1
+cd "$D"
+git init -q
+git add -A
+git commit -q -m "Linux $V"
+git tag "v$V"
+git am -q "$OS"/mainline/package/disc-linux/*.patch
+echo "$D: $(git rev-list --count "v$V"..HEAD) patches on Linux $V"

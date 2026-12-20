@@ -2,7 +2,8 @@
 # On-device: AirPlay receiver mode. Run over SSH while a Mac or iPhone plays to the player; it prints what to do on the
 # sender and waits up to 15 min for each step (docs/USAGE.md, AirPlay receiver, has the Mac steps).
 # Usage: airplaytest.sh. Changes nothing; the sender controls playback and its own volume, the player keeps its own.
-PCM=/proc/asound/card0/pcm3p/sub0
+. /usr/lib/discfw/kernel.sh
+PCM=$DAC_PCM
 pass=0
 fail=0
 

@@ -1,0 +1,15 @@
+#!/bin/sh
+# The USB transceiver is held in device mode with VBUS taken as valid, so it stays powered without a cable.
+# The gadget is bound only while the charger (SGM41513, i2c-2 0x1a, REG08 bit 2) sees input power.
+G=/sys/kernel/config/usb_gadget/disc
+while :; do
+	r=$(i2cget -y 2 0x1a 0x08 2> /dev/null)
+	if [ -n "$r" ] && read -r u < $G/UDC 2> /dev/null; then
+		if [ $((r & 4)) -ne 0 ]; then
+			[ -n "$u" ] || ls /sys/class/udc > $G/UDC 2> /dev/null
+		else
+			[ -z "$u" ] || echo > $G/UDC
+		fi
+	fi
+	sleep 3
+done

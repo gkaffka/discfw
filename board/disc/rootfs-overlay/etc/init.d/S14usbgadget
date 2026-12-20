@@ -83,6 +83,7 @@ setup() {
 
 bind() {
 	g=$(ls -d $C/dac $C/disc 2>/dev/null | head -1)
+	[ -n "$(cat $g/UDC 2>/dev/null)" ] && return 0
 	for i in $(seq 1 30); do
 		[ -w $ROLE ] && echo device > $ROLE
 		udc=$(ls /sys/class/udc 2>/dev/null | head -1)

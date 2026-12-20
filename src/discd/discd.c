@@ -1,4 +1,4 @@
-#include "cs43131_ioctl.h"
+#include "dac.h"
 #include "jack.h"
 #include "power.h"
 #include "usbhost.h"
@@ -13,7 +13,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <syslog.h>
 #include <time.h>
@@ -23,7 +22,6 @@
 #define VOL_DEFAULT 0x50
 #define VOL_STEP 4
 #define VOL_MUTE 0xff
-#define INIT_FILTER 2
 #define RELEASE_MS 500
 #define POWER_TICK_MS 5000
 #define FAST_TICK_MS 250
@@ -33,7 +31,7 @@
 
 static const unsigned rates[] = { 32000, 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000 };
 
-static int fda = -1, fdc = -1;
+static const struct dac_ops *dac;
 static int rate_code = -1;
 static int vol = VOL_DEFAULT, volpct = -1, balance;
 static int muted = -1;
@@ -62,28 +60,14 @@ static int rate_to_code(unsigned hz)
 	return -1;
 }
 
-static int xioctl(int fd, unsigned long req, void *arg, const char *what)
-{
-	if (ioctl(fd, req, arg) >= 0)
-		return 0;
-	syslog(LOG_ERR, "%s: %m", what);
-	return -1;
-}
-
-static int set_u8(int fd, unsigned long req, int v, const char *what)
-{
-	unsigned char b = v;
-	return xioctl(fd, req, &b, what);
-}
-
 static int dac_mute(int on)
 {
 	if (on == muted)
 		return 0;
-	int r = xioctl(fda, on ? CS43131_MUTE_ALL : CS43131_UNMUTE_ALL, NULL, on ? "mute" : "unmute");
-	if (!r)
-		muted = on;
-	return r;
+	if (!dac || (dac->mute && dac->mute(on)))
+		return -1;
+	muted = on;
+	return 0;
 }
 
 static int clamp(int v, int lo, int hi)
@@ -98,10 +82,7 @@ static int dac_apply_volume(void)
 
 	if (powered_down)
 		return 0;
-	if (set_u8(fda, CS43131A_SET_VOL_A, left, "A vol a") || set_u8(fda, CS43131A_SET_VOL_B, left, "A vol b") ||
-	    set_u8(fdc, CS43131C_SET_VOL_A, right, "C vol a") || set_u8(fdc, CS43131C_SET_VOL_B, right, "C vol b"))
-		return -1;
-	return 0;
+	return dac->volume(left, right);
 }
 
 static int dac_volume(int v)
@@ -133,29 +114,19 @@ static void dac_filter_dre(void)
 
 	if (powered_down)
 		return;
-	if (filter >= 0 && filter != filter_applied) {
-		if (!set_u8(fda, CS43131A_SET_FILTER, filter, "A filter") && !set_u8(fdc, CS43131C_SET_FILTER, filter, "C filter"))
-			filter_applied = filter;
-	}
-	if (dre != dre_applied && (dre || dre_applied > 0) && !set_u8(fda, CS43131_SET_DRE, dre, "dre"))
+	if (dac->filter && filter >= 0 && filter != filter_applied && !dac->filter(filter))
+		filter_applied = filter;
+	if (dac->dre && dre != dre_applied && (dre || dre_applied > 0) && !dac->dre(dre))
 		dre_applied = dre;
 }
 
 static int dac_open(void)
 {
-	if (fda >= 0)
-		close(fda);
-	if (fdc >= 0)
-		close(fdc);
-	fda = open(CS43131_DEV_A, O_RDWR | O_CLOEXEC);
-	fdc = open(CS43131_DEV_C, O_RDWR | O_CLOEXEC);
-	if (fda < 0 || fdc < 0) {
-		syslog(LOG_ERR, "open DAC: %m");
+	if (!dac || (dac->open && dac->open()))
 		return -1;
-	}
 	muted = -1;
 	rate_code = -1;
-	filter_applied = INIT_FILTER;
+	filter_applied = dac->init_filter;
 	dre_applied = -1;
 	return dac_mute(1);
 }
@@ -178,7 +149,7 @@ static int dac_rate(unsigned hz)
 	if (code == rate_code)
 		return 0;
 	dac_mute(1);
-	if (set_u8(fda, CS43131A_SET_SRATE, code, "A srate") || set_u8(fdc, CS43131C_SET_SRATE, code, "C srate"))
+	if (dac->rate && dac->rate(code))
 		return -1;
 	rate_code = code;
 	if (woke)
@@ -195,9 +166,8 @@ static int dac_off(void)
 		return 0;
 	dac_mute(1);
 	rate_code = -1;
-	close(fda);
-	close(fdc);
-	fda = fdc = -1;
+	if (dac->close)
+		dac->close();
 	powered_down = true;
 	return 0;
 }
@@ -224,21 +194,29 @@ static void apply_spdif(void)
 		syslog(LOG_INFO, "S/PDIF output: DAC powered down");
 }
 
-#define PCM_PROC "/proc/asound/card0/pcm3p/sub0/"
+static FILE *pcm_file(const char *name)
+{
+	char path[64];
+
+	if (!dac)
+		return NULL;
+	snprintf(path, sizeof(path), "%s%s", dac->pcm_proc, name);
+	return fopen(path, "r");
+}
 
 static unsigned running_rate(void)
 {
 	char line[64];
 	unsigned rate = 0;
 	bool running = false;
-	FILE *f = fopen(PCM_PROC "status", "r");
+	FILE *f = pcm_file("status");
 
 	while (f && fgets(line, sizeof(line), f))
 		if (!strncmp(line, "state: RUNNING", 14))
 			running = true;
 	if (f)
 		fclose(f);
-	f = running ? fopen(PCM_PROC "hw_params", "r") : NULL;
+	f = running ? pcm_file("hw_params") : NULL;
 	while (f && fgets(line, sizeof(line), f))
 		if (sscanf(line, "rate: %u", &rate) == 1)
 			break;
@@ -539,7 +517,12 @@ int main(void)
 
 	openlog("discd", LOG_PERROR, LOG_DAEMON);
 	signal(SIGPIPE, SIG_IGN);
-	if (dac_open()) {
+	if (!(dac = dac_ioctl_probe()))
+		dac = dac_alsa_probe();
+	if (!dac) {
+		syslog(LOG_WARNING, "no DAC found: battery, jacks and USB only");
+		powered_down = true;
+	} else if (dac_open()) {
 		sleep(5);
 		return 1;
 	}

@@ -1,0 +1,8 @@
+config BR2_PACKAGE_DISC_LINUX
+	bool "disc-linux"
+	select BR2_PACKAGE_DISC_RADIO_FIRMWARE
+	select BR2_PACKAGE_DISCJUMP
+	help
+	  Linux 7.4 for the Disc (kernel.org snapshot + this package's
+	  patches) and its modules. The stock kernel in mtd1 boots
+	  first; /linuxrc starts this one through discjump.

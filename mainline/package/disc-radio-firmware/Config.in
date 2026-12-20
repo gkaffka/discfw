@@ -1,0 +1,5 @@
+config BR2_PACKAGE_DISC_RADIO_FIRMWARE
+	bool "disc-radio-firmware"
+	help
+	  The Cypress BCM43430 Wi-Fi firmware and CLM from
+	  linux-firmware, for brcmfmac.

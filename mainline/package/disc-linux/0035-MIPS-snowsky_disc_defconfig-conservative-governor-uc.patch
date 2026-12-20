@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Wed, 25 Nov 2026 23:12:30 +0100
+Subject: [PATCH] MIPS: snowsky_disc_defconfig: conservative governor, uclamp;
+ no initramfs source
+
+The initramfs list is generated per build (os/board/disc-mainline/mkinitramfs.sh)
+and passed in INITRAMFS_SOURCE. uclamp lets real-time threads run without
+pinning the CPU at its top rate (sched_util_clamp_min_rt_default = 0).
+---
+ arch/mips/configs/snowsky_disc_defconfig | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/arch/mips/configs/snowsky_disc_defconfig b/arch/mips/configs/snowsky_disc_defconfig
+index 47ce9ddf4..747980441 100644
+--- a/arch/mips/configs/snowsky_disc_defconfig
++++ b/arch/mips/configs/snowsky_disc_defconfig
+@@ -11,7 +11,7 @@ CONFIG_IKCONFIG_PROC=y
+ CONFIG_UCLAMP_TASK=y
+ CONFIG_CGROUPS=y
+ CONFIG_BLK_DEV_INITRD=y
+-CONFIG_INITRAMFS_SOURCE="../os/board/disc-mainline/initramfs/initramfs.list"
++CONFIG_INITRAMFS_SOURCE=""
+ CONFIG_EXPERT=y
+ # CONFIG_SGETMASK_SYSCALL is not set
+ CONFIG_BASE_SMALL=y

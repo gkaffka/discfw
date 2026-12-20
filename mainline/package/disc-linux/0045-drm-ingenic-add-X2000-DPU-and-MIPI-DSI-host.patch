@@ -1,0 +1,628 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Thu, 26 Nov 2026 02:40:34 +0100
+Subject: [PATCH] drm/ingenic: add X2000 DPU and MIPI DSI host
+
+The DPU composer scans one plane out of a self-looping frame descriptor;
+a flip writes another. The DSI host is Synopsys DesignWare with Ingenic's
+D-PHY, whose only setting is its PLL. Layers need distinct z-orders or a
+disabled one covers layer 0; XRGB8888 needs global alpha or the X byte is
+taken as alpha.
+---
+ drivers/gpu/drm/Makefile                      |   1 +
+ drivers/gpu/drm/ingenic/Kconfig               |  16 +
+ drivers/gpu/drm/ingenic/Makefile              |   1 +
+ drivers/gpu/drm/ingenic/ingenic-dw-mipi-dsi.c | 150 +++++++
+ drivers/gpu/drm/ingenic/ingenic-x2000-dpu.c   | 398 ++++++++++++++++++
+ 5 files changed, 566 insertions(+)
+ create mode 100644 drivers/gpu/drm/ingenic/ingenic-dw-mipi-dsi.c
+ create mode 100644 drivers/gpu/drm/ingenic/ingenic-x2000-dpu.c
+
+diff --git a/drivers/gpu/drm/Makefile b/drivers/gpu/drm/Makefile
+index 2c6bc093a..b7c5705f3 100644
+--- a/drivers/gpu/drm/Makefile
++++ b/drivers/gpu/drm/Makefile
+@@ -206,6 +206,7 @@ obj-$(CONFIG_DRM_STM) += stm/
+ obj-$(CONFIG_DRM_STI) += sti/
+ obj-y 			+= imx/
+ obj-$(CONFIG_DRM_INGENIC) += ingenic/
++obj-$(CONFIG_DRM_INGENIC_X2000) += ingenic/
+ obj-$(CONFIG_DRM_LOGICVC) += logicvc/
+ obj-$(CONFIG_DRM_MEDIATEK) += mediatek/
+ obj-$(CONFIG_DRM_MESON)	+= meson/
+diff --git a/drivers/gpu/drm/ingenic/Kconfig b/drivers/gpu/drm/ingenic/Kconfig
+index 987ed42f6..c2ccdef6c 100644
+--- a/drivers/gpu/drm/ingenic/Kconfig
++++ b/drivers/gpu/drm/ingenic/Kconfig
+@@ -20,6 +20,22 @@ config DRM_INGENIC
+ 
+ 	  If M is selected the module will be called ingenic-drm.
+ 
++config DRM_INGENIC_X2000
++	tristate "DRM support for the Ingenic X2000 DPU and MIPI DSI"
++	depends on MIPS || COMPILE_TEST
++	depends on DRM && OF && COMMON_CLK
++	select DRM_BRIDGE
++	select DRM_CLIENT_SELECTION
++	select DRM_DW_MIPI_DSI
++	select DRM_GEM_DMA_HELPER
++	select DRM_KMS_HELPER
++	select DRM_MIPI_DSI
++	select DRM_PANEL
++	select DRM_PANEL_BRIDGE
++	help
++	  The display processing unit of the Ingenic X2000 and its
++	  Synopsys MIPI DSI host.
++
+ if DRM_INGENIC
+ 
+ config DRM_INGENIC_IPU
+diff --git a/drivers/gpu/drm/ingenic/Makefile b/drivers/gpu/drm/ingenic/Makefile
+index f10cc1c5a..32ef09281 100644
+--- a/drivers/gpu/drm/ingenic/Makefile
++++ b/drivers/gpu/drm/ingenic/Makefile
+@@ -2,3 +2,4 @@ obj-$(CONFIG_DRM_INGENIC) += ingenic-drm.o
+ ingenic-drm-y = ingenic-drm-drv.o
+ ingenic-drm-$(CONFIG_DRM_INGENIC_IPU) += ingenic-ipu.o
+ obj-$(CONFIG_DRM_INGENIC_DW_HDMI) += ingenic-dw-hdmi.o
++obj-$(CONFIG_DRM_INGENIC_X2000) += ingenic-x2000-dpu.o ingenic-dw-mipi-dsi.o
+diff --git a/drivers/gpu/drm/ingenic/ingenic-dw-mipi-dsi.c b/drivers/gpu/drm/ingenic/ingenic-dw-mipi-dsi.c
+new file mode 100644
+index 000000000..f52a5b99c
+--- /dev/null
++++ b/drivers/gpu/drm/ingenic/ingenic-dw-mipi-dsi.c
+@@ -0,0 +1,150 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * The MIPI DSI host of the Ingenic X2000: a Synopsys DesignWare host with Ingenic's own D-PHY, whose only setting is
++ * the PLL, a frequency picked from a table of ranges by one register.
++ */
++
++#include <linux/io.h>
++#include <linux/math64.h>
++#include <linux/module.h>
++#include <linux/platform_device.h>
++
++#include <drm/bridge/dw_mipi_dsi.h>
++#include <drm/drm_mipi_dsi.h>
++#include <drm/drm_modes.h>
++
++#define DPHY_PLL_SEL		0x64
++#define DSI_MAX_LANE_HZ		620000000U
++#define DSI_ESC_MHZ		6	/* escape clock divider 7 at 290 Mbit/s, as the vendor kernel has it */
++#define DSI_HS_LP_TIME		0x68
++
++/* select = start + (f - f0) / step, for f0 <= f <= f1 */
++static const struct {
++	unsigned int start;
++	u32 f0, f1, step;
++} dphy_pll[] = {
++	{   0,  63750000,   93125000,  312500 },
++	{  95,  93750000,  186250000,  625000 },
++	{ 244, 187500000,  372500000, 1250000 },
++	{ 393, 375000000,  745000000, 2500000 },
++	{ 542, 750000000, 2750000000U, 5000000 },
++};
++
++struct ingenic_dsi {
++	void __iomem *phy;
++	struct dw_mipi_dsi *dmd;
++	struct dw_mipi_dsi_plat_data pdata;
++	unsigned int pll_sel;
++};
++
++static int ingenic_dsi_phy_init(void *priv)
++{
++	struct ingenic_dsi *d = priv;
++
++	writel(d->pll_sel, d->phy + DPHY_PLL_SEL);
++	return 0;
++}
++
++/*
++ * The vendor's lane rate (6/5 of the pixel bit rate), raised to the first PLL frequency of the grid that is a whole
++ * number of MHz: the host's timings derive from an integer lane_mbps.
++ */
++static int ingenic_dsi_get_lane_mbps(void *priv, const struct drm_display_mode *mode, unsigned long mode_flags,
++				     u32 lanes, u32 format, unsigned int *lane_mbps)
++{
++	struct ingenic_dsi *d = priv;
++	int bpp = mipi_dsi_pixel_format_to_bpp(format);
++	u64 want;
++	u32 f;
++	unsigned int i, n;
++
++	if (bpp < 0 || !lanes)
++		return -EINVAL;
++	want = div_u64((u64)mode->clock * 1000 * bpp * 6, lanes * 5);
++
++	for (i = 0; i < ARRAY_SIZE(dphy_pll); i++) {
++		if (want > dphy_pll[i].f1)
++			continue;
++		n = want > dphy_pll[i].f0 ? DIV_ROUND_UP_ULL(want - dphy_pll[i].f0, dphy_pll[i].step) : 0;
++		for (f = dphy_pll[i].f0 + n * dphy_pll[i].step; f <= dphy_pll[i].f1; f += dphy_pll[i].step, n++) {
++			if (f > DSI_MAX_LANE_HZ)
++				return -EINVAL;
++			if (f % 1000000)
++				continue;
++			d->pll_sel = dphy_pll[i].start + n;
++			*lane_mbps = f / 1000000;
++			return 0;
++		}
++	}
++	return -EINVAL;
++}
++
++static int ingenic_dsi_get_timing(void *priv, unsigned int lane_mbps, struct dw_mipi_dsi_dphy_timing *timing)
++{
++	timing->clk_lp2hs = DSI_HS_LP_TIME;
++	timing->clk_hs2lp = DSI_HS_LP_TIME;
++	timing->data_lp2hs = DSI_HS_LP_TIME;
++	timing->data_hs2lp = DSI_HS_LP_TIME;
++	return 0;
++}
++
++static int ingenic_dsi_get_esc_clk_rate(void *priv, unsigned int *esc_clk_rate)
++{
++	*esc_clk_rate = DSI_ESC_MHZ;
++	return 0;
++}
++
++static const struct dw_mipi_dsi_phy_ops ingenic_dsi_phy_ops = {
++	.init			= ingenic_dsi_phy_init,
++	.get_lane_mbps		= ingenic_dsi_get_lane_mbps,
++	.get_timing		= ingenic_dsi_get_timing,
++	.get_esc_clk_rate	= ingenic_dsi_get_esc_clk_rate,
++};
++
++static int ingenic_dsi_probe(struct platform_device *pdev)
++{
++	struct ingenic_dsi *d;
++
++	d = devm_kzalloc(&pdev->dev, sizeof(*d), GFP_KERNEL);
++	if (!d)
++		return -ENOMEM;
++	d->phy = devm_platform_ioremap_resource(pdev, 1);
++	if (IS_ERR(d->phy))
++		return PTR_ERR(d->phy);
++
++	d->pdata.max_data_lanes = 2;
++	d->pdata.phy_ops = &ingenic_dsi_phy_ops;
++	d->pdata.priv_data = d;
++	d->dmd = dw_mipi_dsi_probe(pdev, &d->pdata);
++	if (IS_ERR(d->dmd))
++		return dev_err_probe(&pdev->dev, PTR_ERR(d->dmd), "DSI host probe failed\n");
++
++	platform_set_drvdata(pdev, d);
++	return 0;
++}
++
++static void ingenic_dsi_remove(struct platform_device *pdev)
++{
++	struct ingenic_dsi *d = platform_get_drvdata(pdev);
++
++	dw_mipi_dsi_remove(d->dmd);
++}
++
++static const struct of_device_id ingenic_dsi_of_match[] = {
++	{ .compatible = "ingenic,x2000-mipi-dsi" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, ingenic_dsi_of_match);
++
++static struct platform_driver ingenic_dsi_driver = {
++	.probe = ingenic_dsi_probe,
++	.remove = ingenic_dsi_remove,
++	.driver = {
++		.name = "ingenic-dw-mipi-dsi",
++		.of_match_table = ingenic_dsi_of_match,
++	},
++};
++module_platform_driver(ingenic_dsi_driver);
++
++MODULE_DESCRIPTION("Ingenic X2000 MIPI DSI host");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/gpu/drm/ingenic/ingenic-x2000-dpu.c b/drivers/gpu/drm/ingenic/ingenic-x2000-dpu.c
+new file mode 100644
+index 000000000..e60be9f21
+--- /dev/null
++++ b/drivers/gpu/drm/ingenic/ingenic-x2000-dpu.c
+@@ -0,0 +1,398 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * The display processing unit of the Ingenic X2000, as one plane on its TFT (DPI) output: the composer reads a frame
++ * descriptor that points to itself and refreshes on its own; a flip writes the address of another one, the hardware
++ * takes it at the next frame start (CMP_START, the vblank interrupt).
++ */
++
++#include <linux/bitfield.h>
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/dma-mapping.h>
++#include <linux/interrupt.h>
++#include <linux/io.h>
++#include <linux/iopoll.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++
++#include <drm/clients/drm_client_setup.h>
++#include <drm/drm_atomic_helper.h>
++#include <drm/drm_bridge.h>
++#include <drm/drm_drv.h>
++#include <drm/drm_fb_dma_helper.h>
++#include <drm/drm_fbdev_dma.h>
++#include <drm/drm_fourcc.h>
++#include <drm/drm_framebuffer.h>
++#include <drm/drm_gem_dma_helper.h>
++#include <drm/drm_gem_framebuffer_helper.h>
++#include <drm/drm_managed.h>
++#include <drm/drm_of.h>
++#include <drm/drm_print.h>
++#include <drm/drm_probe_helper.h>
++#include <drm/drm_simple_kms_helper.h>
++#include <drm/drm_vblank.h>
++
++#define DPU_FRM_CFG_ADDR	0x0000
++#define DPU_FRM_CFG_CTRL	0x0004
++#define DPU_CTRL		0x2000
++#define DPU_ST			0x2004
++#define DPU_CLR_ST		0x2008
++#define DPU_INTC		0x200c
++#define DPU_INT_FLAG		0x2010
++#define DPU_COM_CONFIG		0x2014
++#define DPU_DISP_COM		0x8000
++#define DPU_TFT_HSYNC		0x9000
++#define DPU_TFT_VSYNC		0x9004
++#define DPU_TFT_HDE		0x9008
++#define DPU_TFT_VDE		0x900c
++#define DPU_TFT_CFG		0x9010
++
++#define FRM_START		BIT(0)
++#define CTRL_QCK_STP_CMP	BIT(0)
++#define CTRL_QCK_STP_RDMA	BIT(1)
++#define ST_WORKING		BIT(0)
++#define ST_CMP_START		BIT(14)
++#define ST_ALL			GENMASK(24, 1)
++#define DISP_COM_IF		GENMASK(1, 0)
++#define DISP_COM_IF_TFT		1
++#define DISP_COM_DITHER		BIT(4)
++#define COM_CONFIG_KEEP		0xffffff01
++#define COM_CONFIG_BURST32	0xfc	/* composer output, every DMA burst 32 */
++#define TFT_CFG_CLEAR		(BIT(9) | BIT(8) | GENMASK(21, 16) | GENMASK(2, 0))
++
++/* descriptors: words; a frame points to itself, so the composer refreshes from it until told otherwise */
++#define FRM_NEXT		0
++#define FRM_SIZE		1
++#define FRM_CTRL		2
++#define FRM_WB_STRIDE		4
++#define FRM_LAYER(n)		(5 + (n))
++#define FRM_LAY_EN		9
++#define FRM_INT			10
++#define FRM_CTRL_DIRECT		BIT(2)
++#define FRM_LAY0_EN		BIT(4)
++#define FRM_LAY_ORDER		0x1b00	/* z-order 3..0 for layers 0..3: equal orders let a disabled layer cover layer 0 */
++#define LAY_SIZE		0
++#define LAY_CFG			1
++#define LAY_ADDR		2
++#define LAY_STRIDE		9
++#define LAY_CFG_GALPHA		(BIT(13) | 0xff)	/* without it the composer takes alpha from the X byte */
++#define LAY_CFG_XRGB8888	(0x00044000 | LAY_CFG_GALPHA)
++#define LAY_CFG_RGB565		(0x00024000 | LAY_CFG_GALPHA)
++
++#define SLOT_BYTES		256
++#define SLOT_LAYER		64
++#define ZERO_LAYER		(2 * SLOT_BYTES)
++#define DESC_BYTES		(3 * SLOT_BYTES)
++
++struct x2000_dpu {
++	struct drm_device drm;
++	struct drm_simple_display_pipe pipe;
++	void __iomem *base;
++	struct clk *clk;
++	u32 *desc;
++	dma_addr_t desc_dma;
++	unsigned int slot;
++};
++
++static struct x2000_dpu *pipe_to_dpu(struct drm_simple_display_pipe *pipe)
++{
++	return container_of(pipe, struct x2000_dpu, pipe);
++}
++
++static int dpu_stop(struct x2000_dpu *dpu)
++{
++	u32 st;
++	int ret;
++
++	writel(CTRL_QCK_STP_CMP, dpu->base + DPU_CTRL);
++	udelay(20);
++	writel(CTRL_QCK_STP_RDMA, dpu->base + DPU_CTRL);
++	ret = readl_poll_timeout_atomic(dpu->base + DPU_ST, st, !(st & ST_WORKING), 10, 200000);
++	writel(0, dpu->base + DPU_INTC);
++	writel(ST_ALL, dpu->base + DPU_CLR_ST);
++	if (ret)
++		drm_err(&dpu->drm, "DPU does not stop (ST %#x)\n", st);
++	return ret;
++}
++
++static u32 dpu_size(unsigned int w, unsigned int h)
++{
++	return h << 16 | w;
++}
++
++/* fills the slot not in use and hands it to the hardware */
++static void dpu_show(struct x2000_dpu *dpu, struct drm_plane_state *ps)
++{
++	struct drm_framebuffer *fb = ps->fb;
++	unsigned int slot = !dpu->slot, i;
++	u32 *frame = dpu->desc + slot * SLOT_BYTES / 4;
++	u32 *layer = dpu->desc + (slot * SLOT_BYTES + SLOT_LAYER) / 4;
++	dma_addr_t frame_dma = dpu->desc_dma + slot * SLOT_BYTES;
++	unsigned int w = fb->width, h = fb->height;
++
++	memset(layer, 0, 48);
++	layer[LAY_SIZE] = dpu_size(w, h);
++	layer[LAY_CFG] = fb->format->format == DRM_FORMAT_RGB565 ? LAY_CFG_RGB565 : LAY_CFG_XRGB8888;
++	layer[LAY_ADDR] = drm_fb_dma_get_gem_addr(fb, ps, 0);
++	layer[LAY_STRIDE] = fb->pitches[0] / fb->format->cpp[0];
++
++	memset(frame, 0, 44);
++	frame[FRM_NEXT] = frame_dma;
++	frame[FRM_SIZE] = dpu_size(w, h);
++	frame[FRM_CTRL] = FRM_CTRL_DIRECT;
++	frame[FRM_WB_STRIDE] = w;
++	frame[FRM_LAYER(0)] = frame_dma + SLOT_LAYER;
++	for (i = 1; i < 4; i++)
++		frame[FRM_LAYER(i)] = dpu->desc_dma + ZERO_LAYER;
++	frame[FRM_LAY_EN] = FRM_LAY_ORDER | FRM_LAY0_EN;
++	frame[FRM_INT] = ST_CMP_START;
++	wmb();
++
++	writel(frame_dma, dpu->base + DPU_FRM_CFG_ADDR);
++	dpu->slot = slot;
++}
++
++static void dpu_enable(struct drm_simple_display_pipe *pipe, struct drm_crtc_state *cs,
++		       struct drm_plane_state *ps)
++{
++	struct x2000_dpu *dpu = pipe_to_dpu(pipe);
++	const struct drm_display_mode *m = &cs->adjusted_mode;
++	unsigned int hsync = m->hsync_end - m->hsync_start, hbp = m->htotal - m->hsync_end;
++	unsigned int vsync = m->vsync_end - m->vsync_start, vbp = m->vtotal - m->vsync_end;
++	u32 v;
++
++	clk_set_rate(dpu->clk, m->clock * 1000);
++	if (clk_prepare_enable(dpu->clk))
++		return;
++	dpu_stop(dpu);
++
++	v = readl(dpu->base + DPU_DISP_COM) & ~(DISP_COM_IF | DISP_COM_DITHER);
++	writel(v | DISP_COM_IF_TFT, dpu->base + DPU_DISP_COM);
++	v = readl(dpu->base + DPU_COM_CONFIG) & COM_CONFIG_KEEP;
++	writel(v | COM_CONFIG_BURST32, dpu->base + DPU_COM_CONFIG);
++	writel(ST_ALL, dpu->base + DPU_CLR_ST);
++
++	writel(hsync << 16 | m->htotal, dpu->base + DPU_TFT_HSYNC);
++	writel(vsync << 16 | m->vtotal, dpu->base + DPU_TFT_VSYNC);
++	writel((hsync + hbp) << 16 | (hsync + hbp + m->hdisplay), dpu->base + DPU_TFT_HDE);
++	writel((vsync + vbp) << 16 | (vsync + vbp + m->vdisplay), dpu->base + DPU_TFT_VDE);
++	writel(readl(dpu->base + DPU_TFT_CFG) & ~TFT_CFG_CLEAR, dpu->base + DPU_TFT_CFG);
++
++	dpu_show(dpu, ps);
++	writel(FRM_START, dpu->base + DPU_FRM_CFG_CTRL);
++	drm_crtc_vblank_on(&pipe->crtc);
++}
++
++/* the pixel clock is a whole divider of its parent: let the DSI host time its lines from the real rate */
++static int dpu_check(struct drm_simple_display_pipe *pipe, struct drm_plane_state *ps,
++		     struct drm_crtc_state *cs)
++{
++	struct x2000_dpu *dpu = pipe_to_dpu(pipe);
++	struct drm_display_mode *m = &cs->adjusted_mode;
++	unsigned long parent, div;
++
++	if (!drm_atomic_crtc_needs_modeset(cs) || !m->clock)
++		return 0;
++	parent = clk_get_rate(clk_get_parent(dpu->clk));
++	div = clamp(DIV_ROUND_CLOSEST(parent, m->clock * 1000UL), 1UL, 256UL);
++	m->clock = DIV_ROUND_CLOSEST(parent / div, 1000);
++	return 0;
++}
++
++static void dpu_disable(struct drm_simple_display_pipe *pipe)
++{
++	struct x2000_dpu *dpu = pipe_to_dpu(pipe);
++
++	drm_crtc_vblank_off(&pipe->crtc);
++	dpu_stop(dpu);
++	clk_disable_unprepare(dpu->clk);
++}
++
++static void dpu_update(struct drm_simple_display_pipe *pipe, struct drm_plane_state *old)
++{
++	struct x2000_dpu *dpu = pipe_to_dpu(pipe);
++	struct drm_crtc *crtc = &pipe->crtc;
++	struct drm_pending_vblank_event *event = crtc->state->event;
++
++	if (crtc->state->active && pipe->plane.state->fb && pipe->plane.state->fb != old->fb)
++		dpu_show(dpu, pipe->plane.state);
++
++	if (event) {
++		crtc->state->event = NULL;
++		spin_lock_irq(&crtc->dev->event_lock);
++		if (crtc->state->active && !drm_crtc_vblank_get(crtc))
++			drm_crtc_arm_vblank_event(crtc, event);
++		else
++			drm_crtc_send_vblank_event(crtc, event);
++		spin_unlock_irq(&crtc->dev->event_lock);
++	}
++}
++
++static int dpu_enable_vblank(struct drm_simple_display_pipe *pipe)
++{
++	struct x2000_dpu *dpu = pipe_to_dpu(pipe);
++
++	writel(ST_CMP_START, dpu->base + DPU_CLR_ST);
++	writel(readl(dpu->base + DPU_INTC) | ST_CMP_START, dpu->base + DPU_INTC);
++	return 0;
++}
++
++static void dpu_disable_vblank(struct drm_simple_display_pipe *pipe)
++{
++	struct x2000_dpu *dpu = pipe_to_dpu(pipe);
++
++	writel(readl(dpu->base + DPU_INTC) & ~ST_CMP_START, dpu->base + DPU_INTC);
++}
++
++static const struct drm_simple_display_pipe_funcs dpu_pipe_funcs = {
++	.check		= dpu_check,
++	.enable		= dpu_enable,
++	.disable	= dpu_disable,
++	.update		= dpu_update,
++	.enable_vblank	= dpu_enable_vblank,
++	.disable_vblank	= dpu_disable_vblank,
++};
++
++static irqreturn_t dpu_irq(int irq, void *data)
++{
++	struct x2000_dpu *dpu = data;
++	u32 flag = readl(dpu->base + DPU_INT_FLAG);
++
++	if (!flag)
++		return IRQ_NONE;
++	writel(flag, dpu->base + DPU_CLR_ST);
++	if (flag & ST_CMP_START)
++		drm_crtc_handle_vblank(&dpu->pipe.crtc);
++	return IRQ_HANDLED;
++}
++
++static const struct drm_mode_config_funcs dpu_mode_config_funcs = {
++	.fb_create	= drm_gem_fb_create,
++	.atomic_check	= drm_atomic_helper_check,
++	.atomic_commit	= drm_atomic_helper_commit,
++};
++
++static const u32 dpu_formats[] = { DRM_FORMAT_XRGB8888, DRM_FORMAT_RGB565 };
++
++DEFINE_DRM_GEM_DMA_FOPS(dpu_fops);
++
++static const struct drm_driver dpu_driver = {
++	.driver_features = DRIVER_MODESET | DRIVER_GEM | DRIVER_ATOMIC,
++	.fops = &dpu_fops,
++	.name = "x2000-dpu",
++	.desc = "Ingenic X2000 DPU",
++	.major = 1,
++	DRM_GEM_DMA_DRIVER_OPS,
++	DRM_FBDEV_DMA_DRIVER_OPS,
++};
++
++static int dpu_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct drm_bridge *bridge;
++	struct x2000_dpu *dpu;
++	struct drm_device *drm;
++	int irq, ret;
++
++	dpu = devm_drm_dev_alloc(dev, &dpu_driver, struct x2000_dpu, drm);
++	if (IS_ERR(dpu))
++		return PTR_ERR(dpu);
++	drm = &dpu->drm;
++
++	dpu->base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(dpu->base))
++		return PTR_ERR(dpu->base);
++	dpu->clk = devm_clk_get(dev, NULL);
++	if (IS_ERR(dpu->clk))
++		return dev_err_probe(dev, PTR_ERR(dpu->clk), "no clock\n");
++	irq = platform_get_irq(pdev, 0);
++	if (irq < 0)
++		return irq;
++
++	/* the boot firmware's frames may still be read: stop them before their memory is reused */
++	ret = clk_prepare_enable(dpu->clk);
++	if (ret)
++		return ret;
++	if (!dpu_stop(dpu))
++		clk_disable_unprepare(dpu->clk);
++
++	bridge = devm_drm_of_get_bridge(dev, dev->of_node, 0, 0);
++	if (IS_ERR(bridge))
++		return dev_err_probe(dev, PTR_ERR(bridge), "no bridge\n");
++
++	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
++	if (ret)
++		return ret;
++	dpu->desc = dmam_alloc_coherent(dev, DESC_BYTES, &dpu->desc_dma, GFP_KERNEL | __GFP_ZERO);
++	if (!dpu->desc)
++		return -ENOMEM;
++
++	ret = drmm_mode_config_init(drm);
++	if (ret)
++		return ret;
++	drm->mode_config.min_width = 16;
++	drm->mode_config.min_height = 16;
++	drm->mode_config.max_width = 2048;
++	drm->mode_config.max_height = 2048;
++	drm->mode_config.funcs = &dpu_mode_config_funcs;
++
++	ret = drm_simple_display_pipe_init(drm, &dpu->pipe, &dpu_pipe_funcs, dpu_formats,
++					   ARRAY_SIZE(dpu_formats), NULL, NULL);
++	if (ret)
++		return ret;
++	ret = drm_simple_display_pipe_attach_bridge(&dpu->pipe, bridge);
++	if (ret)
++		return ret;
++
++	ret = drm_vblank_init(drm, 1);
++	if (ret)
++		return ret;
++	ret = devm_request_irq(dev, irq, dpu_irq, 0, dev_name(dev), dpu);
++	if (ret)
++		return ret;
++
++	drm_mode_config_reset(drm);
++	platform_set_drvdata(pdev, dpu);
++	ret = drm_dev_register(drm, 0);
++	if (ret)
++		return ret;
++	drm_client_setup(drm, NULL);
++	return 0;
++}
++
++static void dpu_remove(struct platform_device *pdev)
++{
++	struct x2000_dpu *dpu = platform_get_drvdata(pdev);
++
++	drm_dev_unregister(&dpu->drm);
++	drm_atomic_helper_shutdown(&dpu->drm);
++}
++
++static void dpu_shutdown(struct platform_device *pdev)
++{
++	struct x2000_dpu *dpu = platform_get_drvdata(pdev);
++
++	if (dpu)
++		drm_atomic_helper_shutdown(&dpu->drm);
++}
++
++static const struct of_device_id dpu_of_match[] = {
++	{ .compatible = "ingenic,x2000-dpu" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, dpu_of_match);
++
++static struct platform_driver dpu_platform_driver = {
++	.probe = dpu_probe,
++	.remove = dpu_remove,
++	.shutdown = dpu_shutdown,
++	.driver = {
++		.name = "ingenic-x2000-dpu",
++		.of_match_table = dpu_of_match,
++	},
++};
++module_platform_driver(dpu_platform_driver);
++
++MODULE_DESCRIPTION("Ingenic X2000 display processing unit");
++MODULE_LICENSE("GPL");

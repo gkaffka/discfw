@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Wed, 25 Nov 2026 19:42:25 +0100
+Subject: [PATCH] MIPS: xburst2: leave CPUs that a previous kernel left running
+
+Writing CCU_CSRR to put a running XBurst2 thread into reset hangs the
+SoC. A kernel started by another one (discjump, kexec) finds the other
+CPUs out of reset and parked: leave them and use one CPU.
+
+(cherry picked from commit 46a980d9e9a58777f82c253f5166dd5a4559b330)
+---
+ arch/mips/kernel/smp-xburst2.c | 16 +++++++++++++---
+ 1 file changed, 13 insertions(+), 3 deletions(-)
+
+diff --git a/arch/mips/kernel/smp-xburst2.c b/arch/mips/kernel/smp-xburst2.c
+index 3031e2eef..a7819791c 100644
+--- a/arch/mips/kernel/smp-xburst2.c
++++ b/arch/mips/kernel/smp-xburst2.c
+@@ -171,9 +171,19 @@ static void __init xburst2_smp_setup(void)
+ 		cpus++;
+ 	cpus = clamp_t(unsigned int, cpus, 1, NR_CPUS);
+ 
+-	/* No mailbox interrupt yet, and every CPU but this one in reset */
+-	writel(0, xburst2_smp.ccu + CCU_MIMR);
+-	writel(0xfffe, xburst2_smp.ccu + CCU_CSRR);
++	/*
++	 * No mailbox interrupt yet, and every CPU but this one in reset. A CPU
++	 * already out of reset was left running by the kernel that started
++	 * this one (discjump, kexec): putting a running thread into reset
++	 * hangs the SoC, so it stays where it parks and this kernel uses one.
++	 */
++	if (cpus > 1 && (readl(xburst2_smp.ccu + CCU_CSRR) & 0xfffe) != 0xfffe) {
++		pr_warn("XBurst2: the other CPUs were left running, using one\n");
++		cpus = 1;
++	} else {
++		writel(0, xburst2_smp.ccu + CCU_MIMR);
++		writel(0xfffe, xburst2_smp.ccu + CCU_CSRR);
++	}
+ 
+ 	for (cpu = 0; cpu < cpus; cpu++) {
+ 		set_cpu_possible(cpu, true);

@@ -1,0 +1,271 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Wed, 25 Nov 2026 22:27:05 +0100
+Subject: [PATCH] MIPS: ingenic: Snowsky Disc: audio; microSD as mmc0
+
+BAIC3 to two CS43131 on one I2S line (audio-graph-card2, one link with two
+codecs), each from its 22.5792 MHz crystal; DAC power (PB8) and the shared
+reset (PA12) as regulators, the two output amplifiers (PB9, PB12) and the
+analog unmute (PB5) as DAPM amplifiers. microSD is mmc0 as on the stock
+kernel. defconfig: ALSA, overlayfs.
+---
+ .../boot/dts/ingenic/fiio-snowsky-disc.dts    | 183 +++++++++++++++++-
+ arch/mips/configs/snowsky_disc_defconfig      |  11 +-
+ 2 files changed, 192 insertions(+), 2 deletions(-)
+
+diff --git a/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts b/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts
+index e7ee136f6..d9260129f 100644
+--- a/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts
++++ b/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts
+@@ -18,6 +18,12 @@ / {
+ 	model = "FiiO Snowsky Disc";
+ 	compatible = "fiio,snowsky-disc", "ingenic,x2000";
+ 
++	/* microSD as mmc0, as the stock kernel names it */
++	aliases {
++		mmc0 = &msc2;
++		mmc2 = &msc0;
++	};
++
+ 	chosen {
+ 		stdout-path = "serial3:115200n8";
+ 	};
+@@ -51,6 +57,108 @@ ramoops@8000 {
+ 		};
+ 	};
+ 
++	/* the crystals of the two DACs */
++	dac_xtal_l: clock-dac-l {
++		compatible = "fixed-clock";
++		#clock-cells = <0>;
++		clock-frequency = <22579200>;
++	};
++
++	dac_xtal_r: clock-dac-r {
++		compatible = "fixed-clock";
++		#clock-cells = <0>;
++		clock-frequency = <22579200>;
++	};
++
++	vdd_dac: regulator-dac {
++		compatible = "regulator-fixed";
++		regulator-name = "dac";
++		gpio = <&gpb 8 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		startup-delay-us = <20000>;
++	};
++
++	/* the reset line both DACs share, released once they have power */
++	dac_reset: regulator-dac-reset {
++		compatible = "regulator-fixed";
++		regulator-name = "dac-reset";
++		gpio = <&gpa 12 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		startup-delay-us = <2000>;
++		vin-supply = <&vdd_dac>;
++	};
++
++	amp1: audio-amplifier-1 {
++		compatible = "simple-audio-amplifier";
++		enable-gpios = <&gpb 9 GPIO_ACTIVE_HIGH>;
++		sound-name-prefix = "Amp1";
++	};
++
++	amp2: audio-amplifier-2 {
++		compatible = "simple-audio-amplifier";
++		enable-gpios = <&gpb 12 GPIO_ACTIVE_HIGH>;
++		sound-name-prefix = "Amp2";
++	};
++
++	/* the analog mute of the output, released while it plays */
++	unmute: audio-amplifier-unmute {
++		compatible = "simple-audio-amplifier";
++		enable-gpios = <&gpb 5 GPIO_ACTIVE_HIGH>;
++		sound-name-prefix = "Unmute";
++	};
++
++	/* one I2S line, both DACs on it: one link, two codecs */
++	sound {
++		compatible = "audio-graph-card2";
++		label = "Disc";
++		links = <&cpu_port>;
++		aux-devs = <&amp1>, <&amp2>, <&unmute>;
++		widgets = "Headphone", "Headphones";
++		routing =
++			"Amp1 INL", "L HPOUTA",
++			"Amp1 INL", "L HPOUTB",
++			"Amp1 INR", "R HPOUTA",
++			"Amp1 INR", "R HPOUTB",
++			"Amp2 INL", "Amp1 OUTL",
++			"Amp2 INR", "Amp1 OUTR",
++			"Unmute INL", "Amp2 OUTL",
++			"Unmute INR", "Amp2 OUTR",
++			"Headphones", "Unmute OUTL",
++			"Headphones", "Unmute OUTR";
++
++		multi {
++			#address-cells = <1>;
++			#size-cells = <0>;
++
++			ports@0 {
++				reg = <0>;
++				#address-cells = <1>;
++				#size-cells = <0>;
++
++				port@0 {
++					reg = <0>;
++					mcodec0_ep: endpoint {
++						remote-endpoint = <&cpu_ep>;
++					};
++				};
++
++				port@1 {
++					reg = <1>;
++					mcodec1_ep: endpoint {
++						remote-endpoint = <&dac_l_ep>;
++					};
++				};
++
++				port@2 {
++					reg = <2>;
++					mcodec2_ep: endpoint {
++						remote-endpoint = <&dac_r_ep>;
++					};
++				};
++			};
++		};
++	};
++
+ 	/* WL_REG_ON of the AP6212 */
+ 	wifi_pwrseq: wifi-pwrseq {
+ 		compatible = "mmc-pwrseq-simple";
+@@ -92,6 +200,11 @@ pins_i2c3: i2c3 {
+ 		groups = "i2c3-data-d";
+ 	};
+ 
++	pins_i2s3: i2s3 {
++		function = "i2s3";
++		groups = "i2s3-clk-tx", "i2s3-data-tx0";
++	};
++
+ 	pins_mmc1: mmc1 {
+ 		function = "mmc1";
+ 		groups = "mmc1-1bit", "mmc1-4bit";
+@@ -204,12 +317,80 @@ &i2c2 {
+ 	status = "okay";
+ };
+ 
+-/* the two CS43131 DACs, 0x30 (left) and 0x32 (right) */
++/* the two CS43131 DACs, dual mono: each drives one channel balanced (A = +, B = -) */
+ &i2c3 {
+ 	clock-frequency = <400000>;
+ 	pinctrl-names = "default";
+ 	pinctrl-0 = <&pins_i2c3>;
+ 	status = "okay";
++
++	dac_l: audio-codec@30 {
++		compatible = "cirrus,cs43131";
++		reg = <0x30>;
++		#sound-dai-cells = <1>;
++		clocks = <&dac_xtal_l>;
++		clock-names = "mclk";
++		cirrus,xtal-ibias = <2>;
++		cirrus,mono-channel = <0>;
++		sound-name-prefix = "L";
++		VA-supply = <&vdd_dac>;
++		VP-supply = <&vdd_dac>;
++		VCP-supply = <&vdd_dac>;
++		VD-supply = <&vdd_dac>;
++		VL-supply = <&dac_reset>;
++
++		port {
++			dac_l_ep: endpoint {
++				system-clock-frequency = <0>;
++				remote-endpoint = <&mcodec1_ep>;
++			};
++		};
++	};
++
++	dac_r: audio-codec@32 {
++		compatible = "cirrus,cs43131";
++		reg = <0x32>;
++		#sound-dai-cells = <1>;
++		clocks = <&dac_xtal_r>;
++		clock-names = "mclk";
++		cirrus,xtal-ibias = <2>;
++		cirrus,mono-channel = <1>;
++		sound-name-prefix = "R";
++		VA-supply = <&vdd_dac>;
++		VP-supply = <&vdd_dac>;
++		VCP-supply = <&vdd_dac>;
++		VD-supply = <&vdd_dac>;
++		VL-supply = <&dac_reset>;
++
++		port {
++			dac_r_ep: endpoint {
++				system-clock-frequency = <0>;
++				remote-endpoint = <&mcodec2_ep>;
++			};
++		};
++	};
++};
++
++/* BAIC3 to the DACs, fed by AS-DMA channel 3; the I2S clock divides EPLL */
++&audio {
++	pinctrl-names = "default";
++	pinctrl-0 = <&pins_i2s3>;
++	clocks = <&cgu X2000_CLK_AUDIO>, <&cgu X2000_CLK_BAIC3>;
++	clock-names = "aic", "baic";
++	assigned-clocks = <&cgu X2000_CLK_I2S3>;
++	assigned-clock-parents = <&cgu X2000_CLK_EPLL>;
++	ingenic,baic = <3>;
++	status = "okay";
++
++	cpu_port: port {
++		bitclock-master;
++		frame-master;
++		format = "i2s";
++
++		cpu_ep: endpoint {
++			remote-endpoint = <&mcodec0_ep>;
++		};
++	};
+ };
+ 
+ /* the AP6212's Wi-Fi half, on SDIO */
+diff --git a/arch/mips/configs/snowsky_disc_defconfig b/arch/mips/configs/snowsky_disc_defconfig
+index ae4455c32..c842527df 100644
+--- a/arch/mips/configs/snowsky_disc_defconfig
++++ b/arch/mips/configs/snowsky_disc_defconfig
+@@ -10,7 +10,7 @@ CONFIG_IKCONFIG=y
+ CONFIG_IKCONFIG_PROC=y
+ CONFIG_CGROUPS=y
+ CONFIG_BLK_DEV_INITRD=y
+-CONFIG_INITRAMFS_SOURCE="../os/board/disc-mainline/firstlight/initramfs.list"
++CONFIG_INITRAMFS_SOURCE="../os/board/disc-mainline/initramfs/initramfs.list"
+ CONFIG_EXPERT=y
+ # CONFIG_SGETMASK_SYSCALL is not set
+ CONFIG_BASE_SMALL=y
+@@ -115,6 +115,14 @@ CONFIG_WATCHDOG_PRETIMEOUT_GOV=y
+ CONFIG_JZ4740_WDT=y
+ CONFIG_REGULATOR=y
+ CONFIG_REGULATOR_FIXED_VOLTAGE=y
++CONFIG_SOUND=y
++CONFIG_SND=y
++CONFIG_SND_SOC=y
++CONFIG_SND_X2000_SOC_AS=y
++CONFIG_SND_SOC_CS43130=y
++CONFIG_SND_SOC_SIMPLE_AMPLIFIER=y
++CONFIG_SND_SIMPLE_CARD=y
++CONFIG_SND_AUDIO_GRAPH_CARD2=y
+ CONFIG_USB_DWC2=y
+ CONFIG_USB_GADGET=y
+ CONFIG_U_SERIAL_CONSOLE=y
+@@ -139,6 +147,7 @@ CONFIG_EXT4_FS=y
+ CONFIG_EXT4_FS_SECURITY=y
+ # CONFIG_DNOTIFY is not set
+ CONFIG_AUTOFS_FS=y
++CONFIG_OVERLAY_FS=y
+ CONFIG_VFAT_FS=y
+ CONFIG_EXFAT_FS=y
+ CONFIG_PROC_KCORE=y

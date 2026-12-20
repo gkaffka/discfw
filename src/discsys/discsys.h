@@ -173,7 +173,6 @@ const char *volume_abs_status(void);
 
 void keys_init(void);
 bool keys_power_held(void);
-int input_find(const char *name, char *path, size_t len);
 void keys_simulate(const char *key, const char *press);
 bool action_run(const char *name);
 

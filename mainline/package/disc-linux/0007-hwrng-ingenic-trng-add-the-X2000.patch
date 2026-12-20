@@ -1,0 +1,133 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ondrej Zalesky <o.zalesky@gmail.com>
+Date: Wed, 25 Nov 2026 21:04:24 +0100
+Subject: [PATCH] hwrng: ingenic-trng: add the X2000
+
+Squashed from datel-os/k1-linux 839963f38 (6.18.63) and carried to v7.4.
+---
+ drivers/char/hw_random/Kconfig        |  5 +--
+ drivers/char/hw_random/ingenic-trng.c | 44 ++++++++++++++++++++++++++-
+ 2 files changed, 46 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/char/hw_random/Kconfig b/drivers/char/hw_random/Kconfig
+index d3108991c..1dc48b114 100644
+--- a/drivers/char/hw_random/Kconfig
++++ b/drivers/char/hw_random/Kconfig
+@@ -299,11 +299,12 @@ config HW_RANDOM_INGENIC_RNG
+ 
+ config HW_RANDOM_INGENIC_TRNG
+ 	tristate "Ingenic True Random Number Generator support"
+-	depends on MACH_X1830 || COMPILE_TEST
++	depends on MACH_X1830 || MACH_X2000 || COMPILE_TEST
+ 	default HW_RANDOM
+ 	help
+ 	  This driver provides kernel-side support for the True Random Number Generator
+-	  hardware found in ingenic X1830 SoC. YSH & ATIL CU1830-Neo uses X1830 SoC.
++	  hardware found in ingenic X1830 and X2000 SoCs. YSH & ATIL CU1830-Neo uses
++	  X1830 SoC, the Creality K1 uses X2000 SoC.
+ 
+ 	  To compile this driver as a module, choose M here: the
+ 	  module will be called ingenic-trng.
+diff --git a/drivers/char/hw_random/ingenic-trng.c b/drivers/char/hw_random/ingenic-trng.c
+index 0c51d0103..85b93a9d5 100644
+--- a/drivers/char/hw_random/ingenic-trng.c
++++ b/drivers/char/hw_random/ingenic-trng.c
+@@ -13,6 +13,7 @@
+ #include <linux/iopoll.h>
+ #include <linux/module.h>
+ #include <linux/platform_device.h>
++#include <linux/property.h>
+ #include <linux/slab.h>
+ 
+ /* DTRNG register offsets */
+@@ -22,15 +23,45 @@
+ 
+ /* bits within the CFG register */
+ #define CFG_GEN_EN					BIT(0)
++#define CFG_RDY_CLR					BIT(12)
+ 
+ /* bits within the STATUS register */
+ #define STATUS_RANDOM_RDY			BIT(0)
+ 
++/*
++ * The X2000's bits are not independent of each other: over 16 million of them
++ * a bit equalled the one before it 48.2 % of the time, and Markov models up to
++ * order 12 put the min-entropy at 0.94 bit per bit. Claim less than that.
++ */
++#define X2000_QUALITY				900
++
++enum ingenic_trng_version {
++	ID_X1830,
++	ID_X2000,
++};
++
+ struct ingenic_trng {
+ 	void __iomem *base;
+ 	struct hwrng rng;
++	enum ingenic_trng_version version;
+ };
+ 
++/*
++ * On the X2000 the ready flag stays set once 32 bits have been collected,
++ * while the number register goes on shifting new bits in. A read that follows
++ * another within about a microsecond would return some of the same bits.
++ * CFG_RDY_CLR is a level: it holds the flag and the register at zero. After
++ * its release the flag says that 32 bits have come in which nobody has read.
++ */
++static void ingenic_trng_restart(struct ingenic_trng *trng)
++{
++	unsigned int ctrl;
++
++	ctrl = readl(trng->base + TRNG_REG_CFG_OFFSET);
++	writel(ctrl | CFG_RDY_CLR, trng->base + TRNG_REG_CFG_OFFSET);
++	writel(ctrl & ~CFG_RDY_CLR, trng->base + TRNG_REG_CFG_OFFSET);
++}
++
+ static int ingenic_trng_init(struct hwrng *rng)
+ {
+ 	struct ingenic_trng *trng = container_of(rng, struct ingenic_trng, rng);
+@@ -40,6 +71,9 @@ static int ingenic_trng_init(struct hwrng *rng)
+ 	ctrl |= CFG_GEN_EN;
+ 	writel(ctrl, trng->base + TRNG_REG_CFG_OFFSET);
+ 
++	if (trng->version >= ID_X2000)
++		ingenic_trng_restart(trng);
++
+ 	return 0;
+ }
+ 
+@@ -69,6 +103,9 @@ static int ingenic_trng_read(struct hwrng *rng, void *buf, size_t max, bool wait
+ 
+ 	*data = readl(trng->base + TRNG_REG_RANDOMNUM_OFFSET);
+ 
++	if (trng->version >= ID_X2000)
++		ingenic_trng_restart(trng);
++
+ 	return 4;
+ }
+ 
+@@ -92,10 +129,14 @@ static int ingenic_trng_probe(struct platform_device *pdev)
+ 		return dev_err_probe(&pdev->dev, PTR_ERR(clk),
+ 				     "%s: Cannot get and enable DTRNG clock\n", __func__);
+ 
++	trng->version = (uintptr_t)device_get_match_data(&pdev->dev);
++
+ 	trng->rng.name = pdev->name;
+ 	trng->rng.init = ingenic_trng_init;
+ 	trng->rng.cleanup = ingenic_trng_cleanup;
+ 	trng->rng.read = ingenic_trng_read;
++	if (trng->version >= ID_X2000)
++		trng->rng.quality = X2000_QUALITY;
+ 
+ 	ret = devm_hwrng_register(&pdev->dev, &trng->rng);
+ 	if (ret)
+@@ -108,7 +149,8 @@ static int ingenic_trng_probe(struct platform_device *pdev)
+ }
+ 
+ static const struct of_device_id ingenic_trng_of_match[] = {
+-	{ .compatible = "ingenic,x1830-dtrng" },
++	{ .compatible = "ingenic,x1830-dtrng", .data = (void *)ID_X1830 },
++	{ .compatible = "ingenic,x2000-dtrng", .data = (void *)ID_X2000 },
+ 	{ /* sentinel */ }
+ };
+ MODULE_DEVICE_TABLE(of, ingenic_trng_of_match);

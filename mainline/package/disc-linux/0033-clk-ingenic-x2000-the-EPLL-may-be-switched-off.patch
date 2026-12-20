@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Wed, 25 Nov 2026 22:58:02 +0100
+Subject: [PATCH] clk: ingenic: x2000: the EPLL may be switched off
+
+Only the audio clocks use it, and they enable it per stream: off at idle.
+---
+ drivers/clk/ingenic/x2000-cgu.c | 6 ------
+ 1 file changed, 6 deletions(-)
+
+diff --git a/drivers/clk/ingenic/x2000-cgu.c b/drivers/clk/ingenic/x2000-cgu.c
+index 4fe0a0ef0..fea67f290 100644
+--- a/drivers/clk/ingenic/x2000-cgu.c
++++ b/drivers/clk/ingenic/x2000-cgu.c
+@@ -674,12 +674,6 @@ static const struct ingenic_cgu_clk_info x2000_cgu_clocks[] = {
+ 
+ 	[X2000_CLK_EPLL] = {
+ 		"epll", CGU_CLK_CUSTOM,
+-		/*
+-		 * The boot loader leaves it running and the SDK's driver could
+-		 * not switch a PLL off. Nothing here uses it; it is left as it
+-		 * is.
+-		 */
+-		.flags = CLK_IGNORE_UNUSED,
+ 		.parents = { X2000_CLK_EXCLK, -1, -1, -1 },
+ 		.custom = { &x2000_epll_ops },
+ 	},

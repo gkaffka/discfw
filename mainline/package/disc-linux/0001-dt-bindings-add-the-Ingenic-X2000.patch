@@ -1,0 +1,560 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ondrej Zalesky <o.zalesky@gmail.com>
+Date: Wed, 25 Nov 2026 21:04:24 +0100
+Subject: [PATCH] dt-bindings: add the Ingenic X2000
+
+Squashed from datel-os/k1-linux 839963f38 (6.18.63) and carried to v7.4.
+---
+ .../bindings/clock/ingenic,cgu.yaml           |  2 +
+ .../devicetree/bindings/i2c/ingenic,i2c.yaml  |  3 +
+ .../interrupt-controller/ingenic,intc.yaml    | 35 ++++++-
+ .../bindings/mmc/snps,dwcmshc-sdhci.yaml      | 69 +++++++++----
+ .../devicetree/bindings/rng/ingenic,trng.yaml |  1 +
+ .../devicetree/bindings/rtc/ingenic,rtc.yaml  |  3 +
+ .../bindings/serial/ingenic,uart.yaml         |  3 +
+ .../bindings/timer/ingenic,sysost.yaml        | 45 ++++++++-
+ .../bindings/timer/ingenic,tcu.yaml           | 11 +++
+ include/dt-bindings/clock/ingenic,x2000-cgu.h | 97 +++++++++++++++++++
+ .../interrupt-controller/x2000-irq.h          | 80 +++++++++++++++
+ 11 files changed, 328 insertions(+), 21 deletions(-)
+ create mode 100644 include/dt-bindings/clock/ingenic,x2000-cgu.h
+ create mode 100644 include/dt-bindings/interrupt-controller/x2000-irq.h
+
+diff --git a/Documentation/devicetree/bindings/clock/ingenic,cgu.yaml b/Documentation/devicetree/bindings/clock/ingenic,cgu.yaml
+index 509df06b9..389cf26df 100644
+--- a/Documentation/devicetree/bindings/clock/ingenic,cgu.yaml
++++ b/Documentation/devicetree/bindings/clock/ingenic,cgu.yaml
+@@ -29,6 +29,7 @@ select:
+           - ingenic,jz4780-cgu
+           - ingenic,x1000-cgu
+           - ingenic,x1830-cgu
++          - ingenic,x2000-cgu
+   required:
+     - compatible
+ 
+@@ -59,6 +60,7 @@ properties:
+           - ingenic,jz4780-cgu
+           - ingenic,x1000-cgu
+           - ingenic,x1830-cgu
++          - ingenic,x2000-cgu
+       - const: simple-mfd
+     minItems: 1
+ 
+diff --git a/Documentation/devicetree/bindings/i2c/ingenic,i2c.yaml b/Documentation/devicetree/bindings/i2c/ingenic,i2c.yaml
+index b61fdc954..3252cbd45 100644
+--- a/Documentation/devicetree/bindings/i2c/ingenic,i2c.yaml
++++ b/Documentation/devicetree/bindings/i2c/ingenic,i2c.yaml
+@@ -24,6 +24,9 @@ properties:
+       - items:
+           - const: ingenic,jz4780-i2c
+           - const: ingenic,jz4770-i2c
++      - items:
++          - const: ingenic,x2000-i2c
++          - const: ingenic,x1000-i2c
+ 
+   reg:
+     maxItems: 1
+diff --git a/Documentation/devicetree/bindings/interrupt-controller/ingenic,intc.yaml b/Documentation/devicetree/bindings/interrupt-controller/ingenic,intc.yaml
+index 609308a5f..9ebc6e6a3 100644
+--- a/Documentation/devicetree/bindings/interrupt-controller/ingenic,intc.yaml
++++ b/Documentation/devicetree/bindings/interrupt-controller/ingenic,intc.yaml
+@@ -19,6 +19,7 @@ properties:
+           - ingenic,jz4740-intc
+           - ingenic,jz4760-intc
+           - ingenic,jz4780-intc
++          - ingenic,x2000-intc
+       - items:
+           - enum:
+               - ingenic,jz4775-intc
+@@ -36,7 +37,8 @@ properties:
+     const: 1
+ 
+   reg:
+-    maxItems: 1
++    minItems: 1
++    maxItems: 2
+ 
+   interrupts:
+     maxItems: 1
+@@ -50,6 +52,25 @@ required:
+   - "#interrupt-cells"
+   - interrupt-controller
+ 
++allOf:
++  - if:
++      properties:
++        compatible:
++          contains:
++            const: ingenic,x2000-intc
++    then:
++      properties:
++        reg:
++          description:
++            The X2000's controller has a block of registers for each CPU,
++            with a mask bit for every interrupt, and an interrupt goes to
++            the CPU it is unmasked at. One entry for each CPU, in the CPUs'
++            order. The CPU's interrupt line is the same on every CPU.
++    else:
++      properties:
++        reg:
++          maxItems: 1
++
+ additionalProperties: false
+ 
+ examples:
+@@ -64,3 +85,15 @@ examples:
+       interrupt-parent = <&cpuintc>;
+       interrupts = <2>;
+     };
++
++  - |
++    interrupt-controller@12300000 {
++      compatible = "ingenic,x2000-intc";
++      reg = <0x12300000 0x100>, <0x12300100 0x100>;
++
++      interrupt-controller;
++      #interrupt-cells = <1>;
++
++      interrupt-parent = <&cpuintc>;
++      interrupts = <2>;
++    };
+diff --git a/Documentation/devicetree/bindings/mmc/snps,dwcmshc-sdhci.yaml b/Documentation/devicetree/bindings/mmc/snps,dwcmshc-sdhci.yaml
+index cd823a3ef..9b1f285b5 100644
+--- a/Documentation/devicetree/bindings/mmc/snps,dwcmshc-sdhci.yaml
++++ b/Documentation/devicetree/bindings/mmc/snps,dwcmshc-sdhci.yaml
+@@ -26,6 +26,7 @@ properties:
+           - canaan,k230-emmc
+           - canaan,k230-sdio
+           - hpe,gsc-dwcmshc
++          - ingenic,x2000-dwcmshc
+           - rockchip,rk3568-dwcmshc
+           - rockchip,rk3588-dwcmshc
+           - snps,dwcmshc-sdhci
+@@ -98,6 +99,18 @@ properties:
+       offset of the MSHCCS register used to configure clock
+       synchronisation for HS200 tuning.
+ 
++  ingenic,cgu:
++    description:
++      The clock unit of the SoC and the offset in it of the register that
++      holds this host's clock settings (MSCnCDR). The host writes one bit
++      of that register that the clock unit's driver leaves alone: the one
++      that hands the phase of the receive clock to the controller's tuning.
++    $ref: /schemas/types.yaml#/definitions/phandle-array
++    items:
++      - items:
++          - description: phandle of the clock unit
++          - description: offset of the host's MSCnCDR register
++
+ required:
+   - compatible
+   - reg
+@@ -168,23 +181,45 @@ allOf:
+             - const: bus
+             - const: timer
+     else:
+-      properties:
+-        clocks:
+-          minItems: 1
+-          items:
+-            - description: core clock
+-            - description: bus clock for optional
+-            - description: axi clock for rockchip specified
+-            - description: block clock for rockchip specified
+-            - description: timer clock for rockchip specified
+-        clock-names:
+-          minItems: 1
+-          items:
+-            - const: core
+-            - const: bus
+-            - const: axi
+-            - const: block
+-            - const: timer
++      if:
++        properties:
++          compatible:
++            contains:
++              const: ingenic,x2000-dwcmshc
++
++      then:
++        properties:
++          clocks:
++            items:
++              - description: core clock, the clock unit's clock for the host
++              - description: the crystal, that clock's source at 400 kHz and below
++              - description: the PLL, its source above that
++          clock-names:
++            items:
++              - const: core
++              - const: ext
++              - const: pll
++        required:
++          - ingenic,cgu
++      else:
++        properties:
++          clocks:
++            minItems: 1
++            items:
++              - description: core clock
++              - description: bus clock for optional
++              - description: axi clock for rockchip specified
++              - description: block clock for rockchip specified
++              - description: timer clock for rockchip specified
++          clock-names:
++            minItems: 1
++            items:
++              - const: core
++              - const: bus
++              - const: axi
++              - const: block
++              - const: timer
++          ingenic,cgu: false
+ 
+   - if:
+       properties:
+diff --git a/Documentation/devicetree/bindings/rng/ingenic,trng.yaml b/Documentation/devicetree/bindings/rng/ingenic,trng.yaml
+index acaeb63ca..c6a23cb3e 100644
+--- a/Documentation/devicetree/bindings/rng/ingenic,trng.yaml
++++ b/Documentation/devicetree/bindings/rng/ingenic,trng.yaml
+@@ -16,6 +16,7 @@ properties:
+   compatible:
+     enum:
+       - ingenic,x1830-dtrng
++      - ingenic,x2000-dtrng
+ 
+   reg:
+     maxItems: 1
+diff --git a/Documentation/devicetree/bindings/rtc/ingenic,rtc.yaml b/Documentation/devicetree/bindings/rtc/ingenic,rtc.yaml
+index de9879bdb..5b51b7cb1 100644
+--- a/Documentation/devicetree/bindings/rtc/ingenic,rtc.yaml
++++ b/Documentation/devicetree/bindings/rtc/ingenic,rtc.yaml
+@@ -37,6 +37,9 @@ properties:
+               - ingenic,jz4770-rtc
+               - ingenic,jz4780-rtc
+           - const: ingenic,jz4760-rtc
++      - items:
++          - const: ingenic,x2000-rtc
++          - const: ingenic,jz4780-rtc
+ 
+   reg:
+     maxItems: 1
+diff --git a/Documentation/devicetree/bindings/serial/ingenic,uart.yaml b/Documentation/devicetree/bindings/serial/ingenic,uart.yaml
+index d5f153bde..e48eca5f7 100644
+--- a/Documentation/devicetree/bindings/serial/ingenic,uart.yaml
++++ b/Documentation/devicetree/bindings/serial/ingenic,uart.yaml
+@@ -35,6 +35,9 @@ properties:
+       - items:
+           - const: ingenic,jz4755-uart
+           - const: ingenic,jz4750-uart
++      - items:
++          - const: ingenic,x2000-uart
++          - const: ingenic,x1000-uart
+ 
+   reg:
+     maxItems: 1
+diff --git a/Documentation/devicetree/bindings/timer/ingenic,sysost.yaml b/Documentation/devicetree/bindings/timer/ingenic,sysost.yaml
+index bdc82d8bc..5fcaae0b1 100644
+--- a/Documentation/devicetree/bindings/timer/ingenic,sysost.yaml
++++ b/Documentation/devicetree/bindings/timer/ingenic,sysost.yaml
+@@ -11,7 +11,9 @@ maintainers:
+ 
+ description:
+   The SYSOST in an Ingenic SoC provides one 64bit timer for clocksource
+-  and one or more 32bit timers for clockevent.
++  and one or more 32bit timers for clockevent. In the X2000 the 64bit timer
++  and each CPU's 32bit timer are register blocks of their own, and the
++  interrupt is a line of each CPU.
+ 
+ properties:
+   "#clock-cells":
+@@ -23,7 +25,11 @@ properties:
+       - ingenic,x2000-ost
+ 
+   reg:
+-    maxItems: 1
++    minItems: 1
++    maxItems: 5
++    description:
++      The registers. For the X2000, the 64bit timer's first, then the 32bit
++      timer's of each CPU, in the CPUs' order.
+ 
+   clocks:
+     maxItems: 1
+@@ -35,13 +41,30 @@ properties:
+     maxItems: 1
+ 
+ required:
+-  - "#clock-cells"
+   - compatible
+   - reg
+   - clocks
+   - clock-names
+   - interrupts
+ 
++allOf:
++  - if:
++      properties:
++        compatible:
++          contains:
++            const: ingenic,x2000-ost
++    then:
++      properties:
++        "#clock-cells": false
++        reg:
++          minItems: 2
++    else:
++      properties:
++        reg:
++          maxItems: 1
++      required:
++        - "#clock-cells"
++
+ additionalProperties: false
+ 
+ examples:
+@@ -60,4 +83,20 @@ examples:
+         interrupt-parent = <&cpuintc>;
+         interrupts = <3>;
+     };
++
++  - |
++    #include <dt-bindings/clock/ingenic,x2000-cgu.h>
++
++    timer@12000000 {
++        compatible = "ingenic,x2000-ost";
++        reg = <0x12000000 0x18>,
++              <0x12100000 0x100>,
++              <0x12100100 0x100>;
++
++        clocks = <&cgu X2000_CLK_OST>;
++        clock-names = "ost";
++
++        interrupt-parent = <&cpuintc>;
++        interrupts = <4>;
++    };
+ ...
+diff --git a/Documentation/devicetree/bindings/timer/ingenic,tcu.yaml b/Documentation/devicetree/bindings/timer/ingenic,tcu.yaml
+index 585b5f521..936840131 100644
+--- a/Documentation/devicetree/bindings/timer/ingenic,tcu.yaml
++++ b/Documentation/devicetree/bindings/timer/ingenic,tcu.yaml
+@@ -64,6 +64,10 @@ properties:
+               - ingenic,jz4760b-tcu
+           - const: ingenic,jz4760-tcu
+           - const: simple-mfd
++      - items:
++          - const: ingenic,x2000-tcu
++          - const: ingenic,x1000-tcu
++          - const: simple-mfd
+ 
+   reg:
+     maxItems: 1
+@@ -122,6 +126,7 @@ patternProperties:
+           - enum:
+               - ingenic,jz4740-watchdog
+               - ingenic,jz4780-watchdog
++              - ingenic,x2000-watchdog
+           - items:
+               - enum:
+                   - ingenic,jz4770-watchdog
+@@ -139,6 +144,12 @@ patternProperties:
+       clock-names:
+         const: wdt
+ 
++      interrupts:
++        description:
++          The TCU interrupt that carries the watchdog's early compare match
++          (X2000 only). With it the watchdog offers a pre-timeout.
++        maxItems: 1
++
+     required:
+       - compatible
+       - reg
+diff --git a/include/dt-bindings/clock/ingenic,x2000-cgu.h b/include/dt-bindings/clock/ingenic,x2000-cgu.h
+new file mode 100644
+index 000000000..ea28366b1
+--- /dev/null
++++ b/include/dt-bindings/clock/ingenic,x2000-cgu.h
+@@ -0,0 +1,97 @@
++/* SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause) */
++/*
++ * This header provides clock numbers for the ingenic,x2000-cgu DT binding.
++ *
++ * They are roughly ordered as:
++ *   - external clocks
++ *   - PLLs
++ *   - muxes/dividers in the order of their registers
++ *   - gates in order of their bit in the CLKGR* registers, then in OPCR
++ *   - the power gates of the LCR register
++ */
++
++#ifndef __DT_BINDINGS_CLOCK_INGENIC_X2000_CGU_H__
++#define __DT_BINDINGS_CLOCK_INGENIC_X2000_CGU_H__
++
++#define X2000_CLK_EXCLK		0
++#define X2000_CLK_RTCLK		1
++#define X2000_CLK_APLL		2
++#define X2000_CLK_MPLL		3
++#define X2000_CLK_EPLL		4
++#define X2000_CLK_SCLKA		5
++#define X2000_CLK_CPUMUX	6
++#define X2000_CLK_CPU		7
++#define X2000_CLK_L2CACHE	8
++#define X2000_CLK_AHB0MUX	9
++#define X2000_CLK_AHB0		10
++#define X2000_CLK_AHB2PMUX	11
++#define X2000_CLK_AHB2		12
++#define X2000_CLK_PCLK		13
++#define X2000_CLK_DDR		14
++#define X2000_CLK_ISP		15
++#define X2000_CLK_MACPTP	16
++#define X2000_CLK_RSA		17
++#define X2000_CLK_MACPHY	18
++#define X2000_CLK_MACTXPHY0	19
++#define X2000_CLK_SSIPLL	20
++#define X2000_CLK_LCD		21
++#define X2000_CLK_MSC0		22
++#define X2000_CLK_PWM		23
++#define X2000_CLK_SFC		24
++#define X2000_CLK_CIM		25
++#define X2000_CLK_MSC1		26
++#define X2000_CLK_MSC2		27
++#define X2000_CLK_MACTXPHY1	28
++#define X2000_CLK_EXCLK_DIV512	29
++#define X2000_CLK_ERCS		30
++#define X2000_CLK_NEMC		31
++#define X2000_CLK_EFUSE		32
++#define X2000_CLK_OTG		33
++#define X2000_CLK_SCC		34
++#define X2000_CLK_I2C0		35
++#define X2000_CLK_I2C1		36
++#define X2000_CLK_I2C2		37
++#define X2000_CLK_I2C3		38
++#define X2000_CLK_AUDIO		39
++#define X2000_CLK_HELIX		40
++#define X2000_CLK_SADC		41
++#define X2000_CLK_UART0		42
++#define X2000_CLK_UART1		43
++#define X2000_CLK_UART2		44
++#define X2000_CLK_DTRNG		45
++#define X2000_CLK_TCU		46
++#define X2000_CLK_SSI0		47
++#define X2000_CLK_OST		48
++#define X2000_CLK_PDMA		49
++#define X2000_CLK_AES		50
++#define X2000_CLK_SSI1		51
++#define X2000_CLK_RTC		52
++#define X2000_CLK_I2C4		53
++#define X2000_CLK_I2C5		54
++#define X2000_CLK_ISP0		55
++#define X2000_CLK_ISP1		56
++#define X2000_CLK_FELIX		57
++#define X2000_CLK_HASH		58
++#define X2000_CLK_ROT		59
++#define X2000_CLK_UART3		60
++#define X2000_CLK_UART4		61
++#define X2000_CLK_UART5		62
++#define X2000_CLK_UART6		63
++#define X2000_CLK_UART7		64
++#define X2000_CLK_UART8		65
++#define X2000_CLK_UART9		66
++#define X2000_CLK_GMAC0		67
++#define X2000_CLK_GMAC1		68
++#define X2000_CLK_INTC		69
++#define X2000_CLK_CSI		70
++#define X2000_CLK_DSI		71
++#define X2000_CLK_ARB		72
++#define X2000_CLK_CIM_MCLK	73
++#define X2000_CLK_USBPHY	74
++#define X2000_CLK_OTGPHY	75
++#define X2000_CLK_ISP0_PWR	76
++#define X2000_CLK_ISP1_PWR	77
++#define X2000_CLK_FELIX_PWR	78
++#define X2000_CLK_HELIX_PWR	79
++
++#endif /* __DT_BINDINGS_CLOCK_INGENIC_X2000_CGU_H__ */
+diff --git a/include/dt-bindings/interrupt-controller/x2000-irq.h b/include/dt-bindings/interrupt-controller/x2000-irq.h
+new file mode 100644
+index 000000000..4cf13f7c6
+--- /dev/null
++++ b/include/dt-bindings/interrupt-controller/x2000-irq.h
+@@ -0,0 +1,80 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/*
++ * The interrupt sources of the Ingenic X2000, by their number at the SoC's
++ * interrupt controller.
++ *
++ * From Ingenic's SDK kernel 6.6 (module_drivers/include/dt-bindings/
++ * interrupt-controller/x2000-irq.h), as it is but for an include that went.
++ * It came without a licence line; the SDK kernel is a Linux tree, under
++ * GPL-2.0.
++ */
++#ifndef _DT_BINDINGS_INTERRUPT_CONTROLLER_X2000_IRQ_H
++#define _DT_BINDINGS_INTERRUPT_CONTROLLER_X2000_IRQ_H
++
++#define IRQ_AUDIO           (0)
++#define IRQ_OTG             (1)
++#define IRQ_RESERVED0_2         (2)
++#define IRQ_PDMA            (3)
++#define IRQ_PDMAD           (4)
++#define IRQ_PDMAM           (5)
++#define IRQ_PWM             (6)
++#define IRQ_SFC             (7)
++#define IRQ_SSI1            (8)
++#define IRQ_SSI0            (9)
++#define IRQ_MIPI_DSI            (10)
++#define IRQ_SADC            (11)
++#define IRQ_MIPI_CSI_4          (12)
++#define IRQ_GPIO4           (13)
++#define IRQ_GPIO3           (14)
++#define IRQ_GPIO2           (15)
++#define IRQ_GPIO1           (16)
++#define IRQ_GPIO0           (17)
++#define IRQ_VIC1            (18)
++#define IRQ_VIC0            (19)
++#define IRQ_ISP1            (20)
++#define IRQ_ISP0            (21)
++#define IRQ_HASH            (22)
++#define IRQ_AES             (23)
++#define IRQ_RSA             (24)
++#define IRQ_TCU2            (25)
++#define IRQ_TCU1            (26)
++#define IRQ_TCU0            (27)
++#define IRQ_MIPI_CSI2           (28)
++#define IRQ_ROTATE          (29)
++#define IRQ_CIM             (30)
++#define IRQ_LCD             (31)
++
++#define IRQ_RTC             (32 + 0)
++#define IRQ_SOFT            (32 + 1)
++#define IRQ_DTRNG           (32 + 2)
++#define IRQ_SCC             (32 + 3)
++#define IRQ_MSC1            (32 + 4)
++#define IRQ_MSC0            (32 + 5)
++#define IRQ_UART9           (32 + 6)
++#define IRQ_UART8           (32 + 7)
++#define IRQ_UART7           (32 + 8)
++#define IRQ_UART6           (32 + 9)
++#define IRQ_UART5           (32 + 10)
++#define IRQ_UART4           (32 + 11)
++#define IRQ_UART3           (32 + 12)
++#define IRQ_UART2           (32 + 13)
++#define IRQ_UART1           (32 + 14)
++#define IRQ_UART0           (32 + 15)
++#define IRQ_MSC2            (32 + 16)
++#define IRQ_HARB2           (32 + 17)
++#define IRQ_HARB0           (32 + 18)
++#define IRQ_CPM             (32 + 19)
++#define IRQ_DDR             (32 + 20)
++#define IRQ_GMAC1           (32 + 21)
++#define IRQ_EFUSE           (32 + 22)
++#define IRQ_GMAC0           (32 + 23)
++#define IRQ_I2C5            (32 + 24)
++#define IRQ_I2C4            (32 + 25)
++#define IRQ_I2C3            (32 + 26)
++#define IRQ_I2C2            (32 + 27)
++#define IRQ_I2C1            (32 + 28)
++#define IRQ_I2C0            (32 + 29)
++#define IRQ_HELIX           (32 + 30)
++#define IRQ_FELIX           (32 + 31)
++
++#endif

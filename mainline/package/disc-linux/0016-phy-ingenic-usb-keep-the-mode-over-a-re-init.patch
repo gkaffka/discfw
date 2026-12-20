@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Wed, 25 Nov 2026 19:42:26 +0100
+Subject: [PATCH] phy: ingenic: usb: keep the mode over a re-init
+
+The SoC init rewrites the mode bits. dwc2 powers the PHY down after
+probe in peripheral mode and initialises it again when a gadget binds,
+which lost the device mode.
+
+(cherry picked from commit cecd3d634a6dd0f09bd6ea8f0ee001a9d474574b)
+---
+ drivers/phy/ingenic/phy-ingenic-usb.c | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/drivers/phy/ingenic/phy-ingenic-usb.c b/drivers/phy/ingenic/phy-ingenic-usb.c
+index b11dcdc7c..725d2672b 100644
+--- a/drivers/phy/ingenic/phy-ingenic-usb.c
++++ b/drivers/phy/ingenic/phy-ingenic-usb.c
+@@ -94,8 +94,11 @@ struct ingenic_usb_phy {
+ 	void __iomem *base;
+ 	struct clk *clk;
+ 	struct regulator *vcc_supply;
++	enum phy_mode mode;
+ };
+ 
++static int ingenic_usb_phy_set_mode(struct phy *phy, enum phy_mode mode, int submode);
++
+ static int ingenic_usb_phy_init(struct phy *phy)
+ {
+ 	struct ingenic_usb_phy *priv = phy_get_drvdata(phy);
+@@ -116,6 +119,10 @@ static int ingenic_usb_phy_init(struct phy *phy)
+ 	writel(reg & ~USBPCR_POR, priv->base + REG_USBPCR_OFFSET);
+ 	usleep_range(300, 1000);
+ 
++	/* The init above rewrote the mode bits: a controller re-enabled later keeps its mode */
++	if (priv->mode != PHY_MODE_INVALID)
++		ingenic_usb_phy_set_mode(phy, priv->mode, 0);
++
+ 	return 0;
+ }
+ 
+@@ -157,6 +164,7 @@ static int ingenic_usb_phy_set_mode(struct phy *phy,
+ 	struct ingenic_usb_phy *priv = phy_get_drvdata(phy);
+ 	u32 reg;
+ 
++	priv->mode = mode;
+ 	switch (mode) {
+ 	case PHY_MODE_USB_HOST:
+ 		reg = readl(priv->base + REG_USBPCR_OFFSET);

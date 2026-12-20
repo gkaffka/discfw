@@ -3,7 +3,7 @@
 #define B(k, d, pg, lb, ...) { .key = k, .type = SET_BOOL, .def = d, .page = pg, .label = lb, __VA_ARGS__ }
 #define I(k, d, lo, hi, st, pg, lb, un, ...) { .key = k, .type = SET_INT, .def = d, .min = lo, .max = hi, .step = st, .page = pg, .label = lb, .unit = un, __VA_ARGS__ }
 #define E(k, d, ch, pg, lb) { .key = k, .type = SET_ENUM, .def = d, .choices = ch, .page = pg, .label = lb }
-#define S(k, d, pg, lb) { .key = k, .type = SET_STR, .def = d, .page = pg, .label = lb }
+#define S(k, d, pg, lb, ...) { .key = k, .type = SET_STR, .def = d, .page = pg, .label = lb, __VA_ARGS__ }
 
 #define PROFILE(p, dim, off, idle, wifi, bt, dac, anim) \
 	I("power." p ".dim_s", dim, 0, 600, 5, "power." p, "Dim screen after", "s"), \
@@ -81,20 +81,20 @@ const struct set_def set_defs[] = {
 	  "nos=Non-oversampling|wideband=Wideband flat",
 	  "audio", "DAC filter"),
 	B("audio.dre", "0", "audio", "Dynamic range enhancement"),
-	B("audio.spdif", "0", "audio", "S/PDIF output (3.5 mm)"),
+	B("audio.spdif", "0", "audio", "S/PDIF output (3.5 mm)", .cap = "spdif"),
 	B("audio.pause_bt_loss", "1", "audio", "Pause when Bluetooth disconnects"),
-	B("audio.pause_usb_loss", "1", "audio", "Pause when USB DAC disconnects"),
+	B("audio.pause_usb_loss", "1", "audio", "Pause when USB DAC disconnects", .cap = "usbhost"),
 	B("audio.pause_jack_out", "1", "audio", "Pause when headphones unplugged"),
 
 	S("eq.jack35", "", "", "Equalizer: headphones 3.5 mm"),
 	S("eq.jack44", "", "", "Equalizer: headphones 4.4 mm"),
-	S("eq.spdif", "", "", "Equalizer: S/PDIF"),
+	S("eq.spdif", "", "", "Equalizer: S/PDIF", .cap = "spdif"),
 	S("eq.bt", "", "", "Equalizer: Bluetooth"),
-	S("eq.usb", "", "", "Equalizer: USB DAC"),
+	S("eq.usb", "", "", "Equalizer: USB DAC", .cap = "usbhost"),
 	B("eq.bt_per_device", "1", "", "Equalizer per Bluetooth device"),
 
 	E("lib.scan", "card", "manual=Manual|card=When the card changes|mount=On every mount", "library", "Scan library"),
-	B("lib.scan_after_usb", "1", "library", "Scan after USB storage"),
+	B("lib.scan_after_usb", "1", "library", "Scan after USB storage", .cap = "storage"),
 	E("lib.artist_tag", "albumartist", "artist=Artist|albumartist=Album artist", "library", "Artist list by"),
 	E("lib.playlist_sort", "folder", "folder=Folder order|tags=Tags (disc, track)", "library", "New playlist order"),
 	B("lib.hidden", "0", "library", "Show hidden files"),

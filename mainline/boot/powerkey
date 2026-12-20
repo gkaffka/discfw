@@ -1,0 +1,10 @@
+#!/bin/sh
+# Rescue shell (stock kernel, no key driver): Power held for 2 s powers off once it is released, as a held key wakes the board.
+held() { [ $(($(devmem 0x10010400) & 0x80000000)) -eq 0 ]; }
+n=0
+while [ $n -lt 10 ]; do
+	if held; then n=$((n + 1)); else n=0; fi
+	usleep 200000
+done
+while held; do usleep 100000; done
+exec poweroff

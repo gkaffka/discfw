@@ -1,0 +1,4 @@
+#!/bin/sh
+# The kernel's module helper (CONFIG_MODPROBE_PATH): loads a module by name from this image's flat module directory.
+for n; do :; done
+exec insmod /usr/lib/discfw/kernel/modules/$n.ko

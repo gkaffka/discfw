@@ -3,7 +3,8 @@
 # plays to the player; it prints what to do on the PC and waits up to 15 min for each step.
 # Usage: rtptest.sh [SOAK_MIN] (with SOAK_MIN, also logs discrtp's stats every minute that long and checks for underruns).
 # Changes nothing but holding and resuming the stream with the play key action.
-PCM=/proc/asound/card0/pcm3p/sub0
+. /usr/lib/discfw/kernel.sh
+PCM=$DAC_PCM
 SOAK=${1:-0}
 pass=0
 fail=0

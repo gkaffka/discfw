@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Thu, 26 Nov 2026 02:40:33 +0100
+Subject: [PATCH] watchdog: jz4740: stop across system sleep
+
+Nothing feeds the watchdog while the system sleeps: a suspend longer than
+the timeout reset the board.
+---
+ drivers/watchdog/jz4740_wdt.c | 23 +++++++++++++++++++++++
+ 1 file changed, 23 insertions(+)
+
+diff --git a/drivers/watchdog/jz4740_wdt.c b/drivers/watchdog/jz4740_wdt.c
+index d0d386462..ff01488ca 100644
+--- a/drivers/watchdog/jz4740_wdt.c
++++ b/drivers/watchdog/jz4740_wdt.c
+@@ -257,6 +257,27 @@ static const struct watchdog_ops jz4740_wdt_ops = {
+ 	.restart = jz4740_wdt_restart,
+ };
+ 
++/* nothing feeds it while the system sleeps */
++static int jz4740_wdt_suspend(struct device *dev)
++{
++	struct jz4740_wdt_drvdata *drvdata = dev_get_drvdata(dev);
++
++	if (watchdog_active(&drvdata->wdt) || watchdog_hw_running(&drvdata->wdt))
++		return jz4740_wdt_stop(&drvdata->wdt);
++	return 0;
++}
++
++static int jz4740_wdt_resume(struct device *dev)
++{
++	struct jz4740_wdt_drvdata *drvdata = dev_get_drvdata(dev);
++
++	if (watchdog_active(&drvdata->wdt) || watchdog_hw_running(&drvdata->wdt))
++		return jz4740_wdt_start(&drvdata->wdt);
++	return 0;
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(jz4740_wdt_pm_ops, jz4740_wdt_suspend, jz4740_wdt_resume);
++
+ #ifdef CONFIG_OF
+ static const struct of_device_id jz4740_wdt_of_matches[] = {
+ 	{ .compatible = "ingenic,jz4740-watchdog", },
+@@ -351,6 +372,7 @@ static int jz4740_wdt_probe(struct platform_device *pdev)
+ 		}
+ 	}
+ 
++	platform_set_drvdata(pdev, drvdata);
+ 	return devm_watchdog_register_device(dev, &drvdata->wdt);
+ }
+ 
+@@ -359,6 +381,7 @@ static struct platform_driver jz4740_wdt_driver = {
+ 	.driver = {
+ 		.name = "jz4740-wdt",
+ 		.of_match_table = of_match_ptr(jz4740_wdt_of_matches),
++		.pm = pm_sleep_ptr(&jz4740_wdt_pm_ops),
+ 	},
+ };
+ 

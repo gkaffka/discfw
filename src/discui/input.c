@@ -1,7 +1,7 @@
 #include "app.h"
 #include "ui.h"
 
-#include <dirent.h>
+#include <disc/evdev.h>
 #include <disc/settings.h>
 #include <fcntl.h>
 #include <linux/input.h>
@@ -243,31 +243,6 @@ static void on_touch(int fd, short revents, void *ctx)
 	}
 }
 
-static int find_touch(char *path, size_t len)
-{
-	char p[300], n[64];
-	struct dirent *e;
-	DIR *dir = opendir("/sys/class/input");
-	int found = -1;
-
-	while (dir && found && (e = readdir(dir))) {
-		if (strncmp(e->d_name, "event", 5))
-			continue;
-		snprintf(p, sizeof(p), "/sys/class/input/%s/device/name", e->d_name);
-		FILE *f = fopen(p, "r");
-		if (!f)
-			continue;
-		if (fgets(n, sizeof(n), f) && !strncmp(n, "cst816t", 7)) {
-			snprintf(path, len, "/dev/input/%.32s", e->d_name);
-			found = 0;
-		}
-		fclose(f);
-	}
-	if (dir)
-		closedir(dir);
-	return found;
-}
-
 void input_init(void)
 {
 	char path[64];
@@ -278,7 +253,7 @@ void input_init(void)
 	lv_indev_set_read_cb(indev, read_cb);
 	if (app.host)
 		return;
-	if (find_touch(path, sizeof(path)) == 0 && (fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)) >= 0)
+	if (evdev_find(EVDEV_TOUCH, path, sizeof(path)) >= 0 && (fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)) >= 0)
 		loop_watch(fd, POLLIN, on_touch, NULL);
 	else
 		fprintf(stderr, "touch device not found\n");

@@ -1,0 +1,199 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Thu, 26 Nov 2026 14:31:27 +0100
+Subject: [PATCH] Input: power-hold: power off on a held power key
+
+Holding KEY_POWER for hold_ms (2 s) starts an orderly power-off, forced after force_ms (10 s), without userspace having to handle the key: a hung or missing UI otherwise leaves a battery device that cannot be switched off. The power-off waits up to 10 s for the key's release, because a board whose power key is also its wake-up pin (the X2000's RTC wakes on a 1 s low level) comes straight back on when it is still held.
+---
+ drivers/input/Kconfig      |   7 ++
+ drivers/input/Makefile     |   1 +
+ drivers/input/power-hold.c | 151 +++++++++++++++++++++++++++++++++++++
+ 3 files changed, 159 insertions(+)
+ create mode 100644 drivers/input/power-hold.c
+
+diff --git a/drivers/input/Kconfig b/drivers/input/Kconfig
+index 88ecdf521..68db2241f 100644
+--- a/drivers/input/Kconfig
++++ b/drivers/input/Kconfig
+@@ -174,6 +174,13 @@ config INPUT_APMPOWER
+ 	  To compile this driver as a module, choose M here: the
+ 	  module will be called apm-power.
+ 
++config INPUT_POWER_HOLD
++	bool "Power off on a held power key"
++	help
++	  Say Y here to power the system off when KEY_POWER is held for
++	  power_hold.hold_ms (2 s), whether or not userspace handles the key.
++	  The power-off waits for the key's release.
++
+ comment "Input Device Drivers"
+ 
+ source "drivers/input/keyboard/Kconfig"
+diff --git a/drivers/input/Makefile b/drivers/input/Makefile
+index 2cd6e1c9a..9290ff33f 100644
+--- a/drivers/input/Makefile
++++ b/drivers/input/Makefile
+@@ -28,5 +28,6 @@ obj-$(CONFIG_INPUT_MISC)	+= misc/
+ obj-$(CONFIG_INPUT_KUNIT_TEST)	+= tests/
+ 
+ obj-$(CONFIG_INPUT_APMPOWER)	+= apm-power.o
++obj-$(CONFIG_INPUT_POWER_HOLD)	+= power-hold.o
+ 
+ obj-$(CONFIG_RMI4_CORE)		+= rmi4/
+diff --git a/drivers/input/power-hold.c b/drivers/input/power-hold.c
+new file mode 100644
+index 000000000..3b0c56cb0
+--- /dev/null
++++ b/drivers/input/power-hold.c
+@@ -0,0 +1,151 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Holding the power key powers the system off, whether or not userspace
++ * listens: an orderly power-off, forced if it has not finished in time.
++ * The power-off then waits for the key's release, as a board whose power key
++ * also wakes it would otherwise come straight back on.
++ */
++
++#define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
++
++#include <linux/err.h>
++#include <linux/init.h>
++#include <linux/input.h>
++#include <linux/jiffies.h>
++#include <linux/moduleparam.h>
++#include <linux/notifier.h>
++#include <linux/reboot.h>
++#include <linux/slab.h>
++#include <linux/wait.h>
++#include <linux/workqueue.h>
++
++#define RELEASE_WAIT_MS	10000
++
++static unsigned int hold_ms = 2000;
++module_param(hold_ms, uint, 0644);
++MODULE_PARM_DESC(hold_ms, "how long the power key is held to power off");
++
++static unsigned int force_ms = 10000;
++module_param(force_ms, uint, 0644);
++MODULE_PARM_DESC(force_ms, "how long the orderly power-off may take");
++
++static bool key_down;
++static DECLARE_WAIT_QUEUE_HEAD(release_wait);
++
++static void power_hold_force(struct work_struct *work)
++{
++	pr_emerg("the orderly power-off has not finished, forcing it\n");
++	emergency_sync();
++	kernel_power_off();
++}
++
++static DECLARE_DELAYED_WORK(force_work, power_hold_force);
++
++static void power_hold_fire(struct work_struct *work)
++{
++	static bool fired;
++
++	if (fired)
++		return;
++	fired = true;
++
++	pr_info("power key held for %u ms, powering off\n", hold_ms);
++	orderly_poweroff(true);
++	queue_delayed_work(system_dfl_wq, &force_work, msecs_to_jiffies(force_ms));
++}
++
++static DECLARE_DELAYED_WORK(hold_work, power_hold_fire);
++
++static void power_hold_event(struct input_handle *handle, unsigned int type,
++			     unsigned int code, int value)
++{
++	if (type != EV_KEY || code != KEY_POWER || value == 2)
++		return;
++
++	WRITE_ONCE(key_down, value);
++	if (value) {
++		mod_delayed_work(system_dfl_wq, &hold_work, msecs_to_jiffies(hold_ms));
++	} else {
++		cancel_delayed_work(&hold_work);
++		wake_up(&release_wait);
++	}
++}
++
++static int power_hold_wait_release(struct sys_off_data *data)
++{
++	if (!wait_event_timeout(release_wait, !READ_ONCE(key_down),
++				msecs_to_jiffies(RELEASE_WAIT_MS)))
++		pr_warn("the power key is still held, powering off anyway\n");
++
++	return NOTIFY_DONE;
++}
++
++static int power_hold_connect(struct input_handler *handler,
++			      struct input_dev *dev,
++			      const struct input_device_id *id)
++{
++	struct input_handle *handle;
++	int error;
++
++	handle = kzalloc_obj(struct input_handle);
++	if (!handle)
++		return -ENOMEM;
++
++	handle->dev = dev;
++	handle->handler = handler;
++	handle->name = "power-hold";
++
++	error = input_register_handle(handle);
++	if (error)
++		goto err_free;
++
++	error = input_open_device(handle);
++	if (error)
++		goto err_unregister;
++
++	return 0;
++
++err_unregister:
++	input_unregister_handle(handle);
++err_free:
++	kfree(handle);
++	return error;
++}
++
++static void power_hold_disconnect(struct input_handle *handle)
++{
++	input_close_device(handle);
++	input_unregister_handle(handle);
++	kfree(handle);
++}
++
++static const struct input_device_id power_hold_ids[] = {
++	{
++		.flags = INPUT_DEVICE_ID_MATCH_EVBIT | INPUT_DEVICE_ID_MATCH_KEYBIT,
++		.evbit = { BIT_MASK(EV_KEY) },
++		.keybit = { [BIT_WORD(KEY_POWER)] = BIT_MASK(KEY_POWER) },
++	},
++	{ },
++};
++
++static struct input_handler power_hold_handler = {
++	.event		= power_hold_event,
++	.connect	= power_hold_connect,
++	.disconnect	= power_hold_disconnect,
++	.name		= "power-hold",
++	.id_table	= power_hold_ids,
++};
++
++static int __init power_hold_init(void)
++{
++	struct sys_off_handler *off;
++
++	off = register_sys_off_handler(SYS_OFF_MODE_POWER_OFF_PREPARE,
++				       SYS_OFF_PRIO_DEFAULT,
++				       power_hold_wait_release, NULL);
++	if (IS_ERR(off))
++		return PTR_ERR(off);
++
++	return input_register_handler(&power_hold_handler);
++}
++device_initcall(power_hold_init);

@@ -1,0 +1,132 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Thu, 26 Nov 2026 02:40:34 +0100
+Subject: [PATCH] ASoC: x2000-as: bit clock as a DAPM supply
+
+BCLK/LRCK run before the codecs power up and stop after they power down;
+trigger only gates the data. Flush the bus FIFOs at each start.
+---
+ sound/soc/jz4740/x2000-as.c | 63 ++++++++++++++++++++++++++-----------
+ 1 file changed, 44 insertions(+), 19 deletions(-)
+
+diff --git a/sound/soc/jz4740/x2000-as.c b/sound/soc/jz4740/x2000-as.c
+index 6ee91f4c0..da23e3acc 100644
+--- a/sound/soc/jz4740/x2000-as.c
++++ b/sound/soc/jz4740/x2000-as.c
+@@ -97,6 +97,7 @@ struct x2000_as {
+ 	dma_addr_t desc_dma;
+ 	struct snd_pcm_substream *substream;
+ 	u32 tcfg;
++	bool clk_on;
+ };
+ 
+ static u32 as_read(struct x2000_as *as, u32 reg)
+@@ -252,6 +253,8 @@ static int x2000_as_trigger(struct snd_soc_component *component,
+ 
+ 	switch (cmd) {
+ 	case SNDRV_PCM_TRIGGER_START:
++		as_write(as, DSP_BFCR0, BIT(8 + n));
++		as_write(as, DSP_BFCR0, BIT(16 + n));
+ 		as_write(as, DMA_DSR(n), DSR_CLEAR);
+ 		as_write(as, DMA_DCM(n), DCM_TIE);
+ 		as_write(as, DMA_DDA(n), as->desc_dma);
+@@ -287,7 +290,47 @@ static int x2000_as_pcm_new(struct snd_soc_component *component,
+ 	return 0;
+ }
+ 
++/*
++ * BCLK/LRCK as a DAPM supply of the playback stream: they run before the DACs and amplifiers power up and stop
++ * after them, so the outputs never see the clock appear or vanish while live. Trigger only gates the data.
++ */
++static int x2000_baic_clk_event(struct snd_soc_dapm_widget *w, struct snd_kcontrol *k, int event)
++{
++	struct x2000_as *as = snd_soc_component_get_drvdata(snd_soc_dapm_to_component(w->dapm));
++	u32 baic = BAIC(as->n);
++	int ret;
++
++	switch (event) {
++	case SND_SOC_DAPM_PRE_PMU:
++		ret = clk_prepare_enable(as->clk_baic);
++		if (ret)
++			return ret;
++		as_write(as, baic + BAIC_TCFG, as->tcfg | TCFG_MASTER);
++		as->clk_on = true;
++		break;
++	case SND_SOC_DAPM_POST_PMD:
++		as_write(as, baic + BAIC_TCFG, as->tcfg);
++		clk_disable_unprepare(as->clk_baic);
++		as->clk_on = false;
++		break;
++	}
++	return 0;
++}
++
++static const struct snd_soc_dapm_widget x2000_as_widgets[] = {
++	SND_SOC_DAPM_SUPPLY("BAIC Clock", SND_SOC_NOPM, 0, 0, x2000_baic_clk_event,
++			    SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
++};
++
++static const struct snd_soc_dapm_route x2000_as_routes[] = {
++	{ "Playback", NULL, "BAIC Clock" },
++};
++
+ static const struct snd_soc_component_driver x2000_as_component = {
++	.dapm_widgets		= x2000_as_widgets,
++	.num_dapm_widgets	= ARRAY_SIZE(x2000_as_widgets),
++	.dapm_routes		= x2000_as_routes,
++	.num_dapm_routes	= ARRAY_SIZE(x2000_as_routes),
+ 	.name		= "x2000-as",
+ 	.open		= x2000_as_open,
+ 	.close		= x2000_as_close,
+@@ -297,20 +340,6 @@ static const struct snd_soc_component_driver x2000_as_component = {
+ 	.pcm_new	= x2000_as_pcm_new,
+ };
+ 
+-static int x2000_baic_startup(struct snd_pcm_substream *substream, struct snd_soc_dai *dai)
+-{
+-	struct x2000_as *as = snd_soc_dai_get_drvdata(dai);
+-
+-	return clk_prepare_enable(as->clk_baic);
+-}
+-
+-static void x2000_baic_shutdown(struct snd_pcm_substream *substream, struct snd_soc_dai *dai)
+-{
+-	struct x2000_as *as = snd_soc_dai_get_drvdata(dai);
+-
+-	clk_disable_unprepare(as->clk_baic);
+-}
+-
+ static int x2000_baic_set_fmt(struct snd_soc_dai *dai, unsigned int fmt)
+ {
+ 	if ((fmt & SND_SOC_DAIFMT_FORMAT_MASK) != SND_SOC_DAIFMT_I2S ||
+@@ -337,7 +366,7 @@ static int x2000_baic_hw_params(struct snd_pcm_substream *substream,
+ 		return ret;
+ 
+ 	as->tcfg = TCFG_MODE_I2S | FIELD_PREP(TCFG_CHANNEL, 1) | FIELD_PREP(TCFG_SS, ss);
+-	as_write(as, BAIC(as->n) + BAIC_TCFG, as->tcfg);
++	as_write(as, BAIC(as->n) + BAIC_TCFG, as->tcfg | (as->clk_on ? TCFG_MASTER : 0));
+ 	as_write(as, BAIC(as->n) + BAIC_TDIV, FIELD_PREP(TDIV_BCLKDIV, 2) |
+ 		 FIELD_PREP(TDIV_SYNC_DIV, frame / 16 - 1));
+ 	return 0;
+@@ -350,21 +379,17 @@ static int x2000_baic_trigger(struct snd_pcm_substream *substream, int cmd, stru
+ 
+ 	switch (cmd) {
+ 	case SNDRV_PCM_TRIGGER_START:
+-		as_write(as, baic + BAIC_TCFG, as->tcfg | TCFG_MASTER);
+ 		as_write(as, baic + BAIC_TCTL, TCTL_RST);
+ 		as_update(as, baic + BAIC_CCR, CCR_TEN, CCR_TEN);
+ 		return 0;
+ 	case SNDRV_PCM_TRIGGER_STOP:
+ 		as_update(as, baic + BAIC_CCR, CCR_TEN, 0);
+-		as_write(as, baic + BAIC_TCFG, as->tcfg);
+ 		return 0;
+ 	}
+ 	return -EINVAL;
+ }
+ 
+ static const struct snd_soc_dai_ops x2000_baic_ops = {
+-	.startup	= x2000_baic_startup,
+-	.shutdown	= x2000_baic_shutdown,
+ 	.set_fmt	= x2000_baic_set_fmt,
+ 	.hw_params	= x2000_baic_hw_params,
+ 	.trigger	= x2000_baic_trigger,

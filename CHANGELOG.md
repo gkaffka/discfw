@@ -11,6 +11,7 @@
 ### Misc
 
 - Flasher supports 2.73 stock firmware
+- The same tree builds an image with Linux 7.4 (`make MAINLINE=1`, not released). The programs pick the kernel's interfaces at run time and hide what that kernel lacks.
 
 ## [1.0.1] - 2026-12-12 
 

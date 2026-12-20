@@ -1,61 +1,87 @@
-# Mainline Linux port (parked)
+# Mainline Linux (`make MAINLINE=1`)
 
-One goal of discfw is to replace FiiO's 4.4.94 kernel with mainline Linux. A port to **Linux 7.4** has almost the same features as discfw on the stock kernel. The work on it **stopped** because boots from NAND were not reliable. You can continue it later from the branch **`kernel-74`** of this repository.
+One goal of discfw is to replace FiiO's 4.4.94 kernel with mainline Linux. A port to **Linux 7.4** has almost the same features as discfw on the stock kernel. It is a second build of this tree: `make MAINLINE=1` builds the same rootfs as `make`, plus Linux 7.4 in `/usr/lib/discfw/kernel/`. Releases and OTA updates contain only the stock-kernel image. CI builds the 7.4 image as an artifact.
 
-## What worked
+The port reached feature parity in 2026-11 on a separate branch, but boots from NAND were not reliable. The fixes for the known causes are in the tree now (see Open issues). The merged build was not yet run on the player.
 
-- **Boot:** FiiO's boot loader starts the stock kernel. The port does not write mtd1. `/linuxrc` loads `discjump`, a module for the stock kernel that loads Linux 7.4 and jumps to it. If 7.4 does not confirm a good boot, the watchdog resets the player. The next boot then starts a rescue shell on the stock kernel.
-- **Kernel:** kernel.org v7.4-rc4 with 57 patches in `package/disc-linux/`. The platform code comes from [datel-os/k1-linux](https://github.com/datel-os/k1-linux), a kernel for the Creality K1, which also has an X2000.
-- **NAND:** a mainline SFC driver from the HiBy R1 (X1600) work, with support for the XT26G02C. Each partition gave the same bytes as on the stock kernel. The user data (UBIFS on UBI) mounted read-write. Writes were tested on a scratch area.
-- **Audio:** a new `x2000-as` ASoC driver (AS-DMA → BAIC3) with fractional I2S clocks, and the mainline `cs43130` driver in dual-mono mode. The rates from 32 kHz to 384 kHz played correctly. The register values are the same as on the stock kernel. MPD used 1.5 % CPU for FLAC.
-- **Display and input:** new drivers for the X2000 DPU, the MIPI DSI glue, the ST77916 panel and the PWM backlight. Touch uses `cst816x`, and the buttons use `gpio-keys`.
-- **Radios:** Wi-Fi with `brcmfmac` and the Cypress firmware from linux-firmware. Only the board calibration is FiiO's. Bluetooth with `hci_bcm` at 3 Mbaud, with A2DP to Bluetooth headphones.
-- **Power:** the 2 CPU threads, cpufreq from 200 MHz to 1200 MHz, and clocks and power rails off when idle. Suspend to idle, with wake from the RTC and from the Power button. The battery current was approximately 85 mA when idle with the screen off and Wi-Fi on. It was approximately 171 mA during playback with the screen on.
-- **Fewer blobs:** no FiiO kernel modules and no stock user space. Only these parts are FiiO's: the boot loader, the stock kernel as the first stage, the Wi-Fi calibration and the Bluetooth patch.
+## Boot
+
+1. FiiO's boot loader starts the stock kernel from mtd1. The stock kernel mounts the squashfs in mtd2 and runs `/linuxrc`. The port does not write mtd1.
+2. If no trial image is armed, `/linuxrc` runs `/usr/lib/discfw/kernel/hop`. `hop` sets the flag `linux-trying` in `/usr/data/discfw/boot` and loads `discjump`. `discjump` is a module for the stock kernel that loads Linux 7.4 and jumps to it.
+3. Linux 7.4 mounts the same squashfs from `/dev/mtdblock_bbt_ro2` and runs the same `/linuxrc`. This block device skips the bad blocks as the stock kernel does.
+4. On Linux 7.4, `/linuxrc` starts the watchdog daemon and init.
+5. 30 s after it starts, or at an orderly shutdown, the start script `S15mainline` removes the flag `linux-trying`.
+
+If the watchdog resets the player while `linux-trying` is set, the next boot stays on the stock kernel. The boot after that tries Linux 7.4 again. Trial boots and OTA updates always run on the stock kernel. To get a one-shot rescue shell on the stock kernel, run `mainline/scripts/disc-boot rescue`.
+
+The image keeps the 7.4 files in `/usr/lib/discfw/kernel/`:
+
+| File | Use |
+|---|---|
+| `vmlinux.bin`, `entry`, `version` | Linux 7.4 without an initramfs, its entry address and its version |
+| `discjump.ko`, `hop` | the module for the stock kernel and the part of `/linuxrc` that start Linux 7.4 |
+| `modules/`, `modprobe` | the radio drivers, and the helper that loads a module when the kernel asks for one |
+| `inittab.rescue`, `powerkey` | the rescue shell |
+| `usbpower` | binds the USB gadget only while USB power is present |
+
+The image also has `/etc/init.d/S15mainline`. On Linux 7.4 only, it writes the list of missing features, sets ALSA to PCM 0, starts `usbpower` and removes `linux-trying` (step 5).
+
+An image without these files boots only the stock kernel. To go back to the stock kernel, write an image from `make`, for example with `make flash-update`. Releases and OTA updates are stock-kernel images, so an OTA update also removes Linux 7.4.
+
+## How it works
+
+- **Kernel:** kernel.org v7.4-rc7 with 59 patches in `mainline/package/disc-linux/`. The platform code comes from [datel-os/k1-linux](https://github.com/datel-os/k1-linux), a kernel for the Creality K1, which also has an X2000. The build stops if the kernel configuration lacks an option that the shared user space needs (`DEVMEM`, `COMPAT_32BIT_TIME`, `SQUASHFS_LZO`, `MIPS_O32_FP64_SUPPORT`, `MTD_BLOCK_BBT_RO`).
+- **NAND:** a mainline SFC driver from the HiBy R1 (X1600) work, with support for the XT26G02C. Each partition gave the same bytes as on the stock kernel. The user data (UBIFS on UBI) mounted read-write. `mtdblock_bbt_ro` gives the bad-block-skipping block devices of the stock kernel, so `/fiio` (mtd4), `discflash` and `disc-verify` work on both kernels.
+- **Audio:** a new `x2000-as` ASoC driver (AS-DMA → BAIC3) with fractional I2S clocks, and the mainline `cs43130` driver in dual-mono mode. The rates from 32 kHz to 384 kHz played correctly. discd sets the volume and the filter through the ALSA controls of the 2 chips; the codec driver powers them down 5 s after a stream.
+- **Display and input:** new drivers for the X2000 DPU, the MIPI DSI glue, the ST77916 panel and the PWM backlight. Touch uses `cst816x`, and the buttons use `gpio-keys` (no hardware gestures: discsys times presses itself).
+- **Radios:** `brcmfmac` and `hci_uart` are modules of the image. `S35radio` loads them after it checks FiiO's Wi-Fi calibration and Bluetooth patch in `/fiio`. The Cypress firmware comes from linux-firmware.
+- **Power:** the 2 CPU threads, cpufreq from 200 MHz to 1200 MHz, and clocks and power rails off when idle. The battery current was approximately 85 mA when idle with the screen off and Wi-Fi on. The RTC keeps FiiO's marker, so both kernels read the same clock.
+
+## One user space, two kernels
+
+The programs and scripts find out at run time which kernel runs:
+
+- Scripts source `/usr/lib/discfw/kernel.sh` (`KERNEL=stock|mainline`, `DAC_PCM`).
+- discd uses FiiO's DAC ioctls when `/dev/cs43131` exists, else the `cs43130` ALSA controls. Without either, it runs the battery, jacks and USB only.
+- discd sets the charger through I2C and reads the jacks through `/dev/mem`, the same on both kernels. The 7.4 fuel gauge driver uses the stock name `cw221X-bat`, so discd reads the same files.
+- discsys and discui find the keys and the touch panel by the input device name: `x2000_key` and `cst816t` on the stock kernel, `gpio-keys` and `Hynitron…` on Linux 7.4. The player's own buttons send FiiO's gesture codes on the stock kernel and plain key codes on Linux 7.4; discsys reads both.
+- The screen sleeps through FiiO's ioctls when `/dev/lcd_st77916` exists, else through a framebuffer blank.
+- On Linux 7.4, `S15mainline` writes the features that the kernel lacks to `/run/discfw.missing`. On the stock kernel, there is no such file. Their settings read as their defaults, and the UI hides their rows and modes.
+
+## Missing on Linux 7.4
+
+- S/PDIF output.
+- USB host (external USB DAC, keyboard, storage): no driver for the USB-C chip.
+- The USB storage and USB DAC modes: the kernel has no mass-storage or UAC2 gadget function.
+- The `wideband` DAC filter.
 
 ## Open issues
 
 1. **Black screen after a cold boot on battery power.** If you power on without USB, the logo shows, and then the screen is black with the backlight on. The system runs, but the main loop of the UI does not run. The UI recovers a few seconds after you connect USB. The cause is not known.
-2. Some fixes were not checked on the player:
-   - The power-hold on battery power.
+2. **To do: no microSD card after a reboot.** At each shutdown and reboot, Linux 7.4 sends the card an SD power-off notification (`mmc_sd_ops.shutdown` = `mmc_sd_suspend` → `sd_poweroff_notify`, in Linux since 5.17). The card then waits for its power to go off. The card slot of the Disc has no power switch (no `vmmc-supply`), so after a reboot the card is still powered and does not answer. The stock kernel does not find the card either, after a watchdog reset for example. A restart of the SD driver does not help. The card answers again after a power cycle: unplug USB, then hold Power for approximately 6 s. While the card is missing, the boot waits approximately 8 s for it in `S20sdcard`. Fix: in `_mmc_sd_suspend`, do not send the notification on a restart when the host has no `vmmc` regulator. Deselect the card as for cards without the feature. Then do a check of 7.4 → 7.4, 7.4 → stock and the watchdog fallback on the player.
+3. Some fixes were not checked on the player:
+   - The power-hold on battery power (5 s).
    - The microSD card on repeated cold boots.
    - The Power button in the rescue shell.
    - Rescue only after a watchdog reset.
-3. The port does not map bad blocks in mtd2: 7.4 reads `/dev/mtdblock2` directly. This works only while the image contains no bad block. On the test player, the first bad block is 220, at 27.5 MiB. The current image with the 7.4 kernel is larger than that.
-4. The stock kernel still runs first and sets up the charger, the fuel gauge and the USB-C chip. To remove the stock kernel from the chain, 7.4 must have support for the battery profile of the fuel gauge and for the USB-C chip. discd already controls the charger over I2C. Also, 7.4 must be written to mtd1. The writer of the flasher app can be the base for that write. Mask-ROM mode is still available to go back.
+4. The stock kernel still runs first and sets up the charger, the fuel gauge and the USB-C chip. To remove the stock kernel from the chain, 7.4 must have support for the battery profile of the fuel gauge and for the USB-C chip. Also, 7.4 must be written to mtd1. The writer of the flasher app can be the base for that write. Mask-ROM mode is still available to go back.
 5. Not done: long playback tests, skip stress tests, and a suspend policy in user space.
-6. The current user space (discd, discsys, discui) uses interfaces that only the stock kernel has:
-   - The DAC ioctls.
-   - The button gestures.
-   - The screen sleep ioctls.
-   - The sysfs files of the USB-C chip.
+6. In the 7.4 device tree, the hardware random number generator is disabled.
 
-   On 7.4, each of these must have a second backend. These items are also missing on 7.4:
-   - S/PDIF output.
-   - USB host audio for an external USB DAC.
-   - The RTC. FiiO's driver marks it in a different way.
-7. In the 7.4 device tree, the hardware random number generator is disabled.
-
-## Build and resume
-
-The build downloads all its inputs and checks them by SHA-256:
-
-- Buildroot.
-- The kernel.org v7.4-rc4 snapshot.
-- linux-firmware 20261124, for the Cypress files.
-- FiiO's V2.57 update file.
-- diskOS, for the write to the NAND.
-
-To continue the work, run these commands:
+## Build and work on it
 
 ```
-git checkout kernel-74
-rm -rf output
-make
-scripts/disc-flash rootfs
+make MAINLINE=1
+make MAINLINE=1 flash-update
 ```
 
-You must run `rm -rf output` because the 2 branches build different packages. Start with open issue 1. `scripts/kernel-tree` makes a kernel git tree from the patches. `scripts/disc-ml` builds a kernel and boots it on the player without a write to the NAND. For this, the NAND must contain the image of the branch.
+The build goes to `output-mainline/`, so the 2 flavours do not share packages and both can exist at the same time. `scripts/docker-build` also builds this flavour when you set `MAINLINE=1`. Besides the inputs of the stock build, the build downloads the kernel.org v7.4-rc7 snapshot and the Cypress files of linux-firmware 20261124, and does a check of their SHA-256.
+
+Kernel development (in `mainline/scripts/`):
+
+- `kernel-tree` makes a kernel git tree from the snapshot and the patches (default `../linux`). The tag `v<version>` marks the snapshot. `kernel-export` writes each commit after that tag back as a patch.
+- To move to a newer kernel: add a commit with the new snapshot on the old tag and tag it. Rebase the patches onto the new tag. Then set `DISC_LINUX_VERSION` and `DISC_LINUX_TAR_SHA256` in `disc-linux.mk` and run `kernel-export`. `DISC_LINUX_TAR_SHA256` is the SHA-256 of the uncompressed tar, because git.kernel.org compresses the snapshots each time.
+- `disc-ml` builds that tree with an initramfs and boots it on the player from the stock kernel's rescue shell, without a write to the NAND. `disc-kexec`, `disc-klog` and `disc-boot` are its parts: start a kernel through `discjump`, read the kernel log that survives a reset, and arm the rescue shell.
 
 You must build each kernel for this player for MIPS32r2, with `MIPS_O32_FP64_SUPPORT`. A MIPS32r5 kernel does not work, because the CPU does not have the `eretnc` instruction. For the Power button and mask-ROM mode, refer to [HARDWARE.md](HARDWARE.md#mask-rom-mode-and-the-power-button).
 

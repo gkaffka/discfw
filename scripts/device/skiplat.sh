@@ -1,7 +1,8 @@
 #!/bin/sh
 # On-device: time from "mpc next" until the PCM is RUNNING again with a new trigger time (ms, ~10 ms resolution).
 M="mpc -h /run/mpd.sock"
-S=/proc/asound/card0/pcm3p/sub0/status
+. /usr/lib/discfw/kernel.sh
+S=$DAC_PCM/status
 up() { cut -d' ' -f1 /proc/uptime; }
 for i in $(seq 1 ${1:-10}); do
 	trig=$(sed -n 's/^trigger_time: //p' $S)

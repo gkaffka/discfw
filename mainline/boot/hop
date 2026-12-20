@@ -1,0 +1,43 @@
+# Sourced by /linuxrc on the stock kernel when no trial image is armed: start this image's Linux 7.4 through discjump.
+# "linux-trying" is set before the jump and cleared once that system has run for 30 s or shuts down in order (S15mainline).
+# Found still set after a watchdog reset (CPM RSR bit 1; Linux 7.4 clears RSR when it starts), the last boot hung or
+# crashed: it becomes "linux-failed" and this boot stays on the stock kernel, as does any failure on the way.
+# "disc-boot rescue" makes the next boot a rescue shell on the stock kernel (USB serial, data partition).
+K=/usr/lib/discfw/kernel
+for f in vmlinux.bin entry discjump.ko; do [ -e $K/$f ] || return 0; done
+
+rescue() {
+	umount /usr/data /proc 2> /dev/null
+	mount --bind $K/inittab.rescue /etc/inittab
+	exec /sbin/init "$@"
+}
+
+jump() {
+	mount -t tmpfs tmpfs /tmp || return
+	mkdir -p /tmp/dj
+	printf 'seg %s 0x00100000\nentry %s\na0 0\na1 0\na2 0\na3 0\nwdt 640\n' $K/vmlinux.bin "$(cat $K/entry)" > /tmp/dj/conf
+	umount /usr/data
+	insmod $K/discjump.ko
+	mount -t ubifs -o sync /dev/ubi1_0 /usr/data
+	umount /tmp
+}
+
+mkdir -p $B
+if [ -e $B/rescue ]; then
+	rm -f $B/rescue
+	sync
+	rescue "$@"
+fi
+rsr=$(devmem 0x10000008 2> /dev/null)
+case "$rsr" in 0x*) ;; *) rsr=2 ;; esac
+if [ -e $B/linux-trying ] && [ $((rsr & 2)) -ne 0 ]; then
+	mv $B/linux-trying $B/linux-failed
+	why="the last Linux 7.4 boot"
+else
+	touch $B/linux-trying
+	sync
+	jump
+	rm -f $B/linux-trying
+	why="the jump to Linux 7.4"
+fi
+sync

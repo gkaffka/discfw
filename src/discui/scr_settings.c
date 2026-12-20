@@ -241,7 +241,7 @@ static void add_page(struct spage *p, const char *page)
 static void add_settings(struct spage *p, const char *page)
 {
 	for (int i = 0; i < set_ndefs; i++)
-		if (!strcmp(set_defs[i].page, page)) {
+		if (!strcmp(set_defs[i].page, page) && set_available(&set_defs[i])) {
 			struct srow *r = add(p, R_SET);
 			r->def = i;
 			if (!strcmp(set_defs[i].key, "play.replaygain"))
@@ -296,8 +296,10 @@ static void battery_rows(struct spage *p)
 
 static void system_rows(struct spage *p)
 {
-	add_action(p, A_STORAGE, "USB storage…", NULL);
-	add_action(p, A_USBDAC, "USB DAC…", NULL);
+	if (disc_has("storage"))
+		add_action(p, A_STORAGE, "USB storage…", NULL);
+	if (disc_has("usbdac"))
+		add_action(p, A_USBDAC, "USB DAC…", NULL);
 	add_action(p, A_BTRX, "Bluetooth receiver…", NULL);
 	add_action(p, A_AIRPLAY, "AirPlay receiver…", NULL);
 	add_action(p, A_RTP, "RTP receiver…", NULL);

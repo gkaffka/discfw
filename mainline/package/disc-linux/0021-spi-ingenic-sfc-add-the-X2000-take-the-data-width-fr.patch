@@ -1,0 +1,57 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Wed, 25 Nov 2026 20:00:25 +0100
+Subject: [PATCH] spi: ingenic-sfc: add the X2000; take the data width from the
+ data phase
+
+The X2000's SFC has the X1600's registers (the transfer mode in
+TRAN_CFG1, the FIFO at 0x1000), as the vendor SPL and the diskOS NAND
+writer drive it.
+
+A dirmap template has a data phase but no length yet: deciding the data
+width from the length made a 1-4-4 read look like 1-4-1 and spi-nand
+failed to create its direct mappings for an XT26G02C.
+
+(cherry picked from commit 49a7d4de80d4ce4e0ff032030e75c7be9e67dd84)
+---
+ drivers/spi/Kconfig           | 4 ++--
+ drivers/spi/spi-ingenic-sfc.c | 4 +++-
+ 2 files changed, 5 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/spi/Kconfig b/drivers/spi/Kconfig
+index 42b334c2b..aa2eab42e 100644
+--- a/drivers/spi/Kconfig
++++ b/drivers/spi/Kconfig
+@@ -540,8 +540,8 @@ config SPI_INGENIC_SFC
+ 	depends on MACH_INGENIC || COMPILE_TEST
+ 	depends on SPI_MEM
+ 	help
+-	  The SPI flash controller (SFC) of the Ingenic X1600, which holds
+-	  its boot flash, through the spi-mem interface.
++	  The SPI flash controller (SFC) of the Ingenic X1600 and X2000,
++	  which holds their boot flash, through the spi-mem interface.
+ 
+ 	  To compile this driver as a module, choose M here: the module
+ 	  will be called spi-ingenic-sfc.
+diff --git a/drivers/spi/spi-ingenic-sfc.c b/drivers/spi/spi-ingenic-sfc.c
+index eef26c670..23f7ee3e5 100644
+--- a/drivers/spi/spi-ingenic-sfc.c
++++ b/drivers/spi/spi-ingenic-sfc.c
+@@ -107,7 +107,8 @@ struct ingenic_sfc {
+ static int ingenic_sfc_tran_mode(const struct spi_mem_op *op)
+ {
+ 	unsigned int addr = op->addr.nbytes ? op->addr.buswidth : 1;
+-	unsigned int data = op->data.nbytes ? op->data.buswidth : 1;
++	/* A dirmap template has a data phase but no length yet */
++	unsigned int data = op->data.dir != SPI_MEM_NO_DATA ? op->data.buswidth : 1;
+ 
+ 	if (op->cmd.buswidth != 1)
+ 		return -EINVAL;
+@@ -329,6 +330,7 @@ static int ingenic_sfc_probe(struct platform_device *pdev)
+ 
+ static const struct of_device_id ingenic_sfc_of_match[] = {
+ 	{ .compatible = "ingenic,x1600-sfc" },
++	{ .compatible = "ingenic,x2000-sfc" },
+ 	{ }
+ };
+ MODULE_DEVICE_TABLE(of, ingenic_sfc_of_match);

@@ -1,5 +1,7 @@
 #!/bin/sh
 # The stock kernel's restart path halts this board, so reboot ends with a watchdog reset (see inittab).
+. /usr/lib/discfw/kernel.sh
+[ "$KERNEL" = stock ] || { /usr/sbin/discflash -w 2> /dev/null; exec /bin/busybox reboot "$@"; }
 case " $* " in
 *" -f "*) sync; exec /usr/sbin/discreset ;;
 esac

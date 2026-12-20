@@ -1,0 +1,97 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Thu, 26 Nov 2026 02:40:33 +0100
+Subject: [PATCH] spi: ingenic-sfc: runtime PM
+
+Gate the controller clock 50 ms after the last transfer.
+---
+ drivers/spi/spi-ingenic-sfc.c | 38 ++++++++++++++++++++++++++++++++++-
+ 1 file changed, 37 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/spi/spi-ingenic-sfc.c b/drivers/spi/spi-ingenic-sfc.c
+index 23f7ee3e5..52f2877cd 100644
+--- a/drivers/spi/spi-ingenic-sfc.c
++++ b/drivers/spi/spi-ingenic-sfc.c
+@@ -11,6 +11,7 @@
+ #include <linux/bitfield.h>
+ #include <linux/clk.h>
+ #include <linux/iopoll.h>
++#include <linux/pm_runtime.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
+@@ -301,24 +302,40 @@ static int ingenic_sfc_probe(struct platform_device *pdev)
+ 	struct device *dev = &pdev->dev;
+ 	struct spi_controller *ctlr;
+ 	struct ingenic_sfc *sfc;
++	int ret;
+ 
+ 	ctlr = devm_spi_alloc_host(dev, sizeof(*sfc));
+ 	if (!ctlr)
+ 		return -ENOMEM;
+ 	sfc = spi_controller_get_devdata(ctlr);
+ 	sfc->dev = dev;
++	platform_set_drvdata(pdev, ctlr);
+ 
+ 	sfc->base = devm_platform_ioremap_resource(pdev, 0);
+ 	if (IS_ERR(sfc->base))
+ 		return PTR_ERR(sfc->base);
+ 
+ 	/* Before any register access: a read with the clock gated hangs. */
+-	sfc->clk = devm_clk_get_enabled(dev, NULL);
++	sfc->clk = devm_clk_get(dev, NULL);
+ 	if (IS_ERR(sfc->clk))
+ 		return dev_err_probe(dev, PTR_ERR(sfc->clk), "Unable to get clock\n");
++	ret = clk_prepare_enable(sfc->clk);
++	if (ret)
++		return ret;
+ 
+ 	ingenic_sfc_hw_init(sfc);
+ 
++	/* the clock runs only while a flash operation does; the registers keep their values */
++	pm_runtime_set_autosuspend_delay(dev, 50);
++	pm_runtime_use_autosuspend(dev);
++	pm_runtime_set_active(dev);
++	ret = devm_pm_runtime_enable(dev);
++	if (ret) {
++		clk_disable_unprepare(sfc->clk);
++		return ret;
++	}
++	ctlr->auto_runtime_pm = true;
++
+ 	ctlr->mode_bits = SPI_RX_DUAL | SPI_RX_QUAD | SPI_TX_DUAL | SPI_TX_QUAD;
+ 	ctlr->mem_ops = &ingenic_sfc_mem_ops;
+ 	ctlr->num_chipselect = 1;
+@@ -328,6 +345,24 @@ static int ingenic_sfc_probe(struct platform_device *pdev)
+ 	return devm_spi_register_controller(dev, ctlr);
+ }
+ 
++static int ingenic_sfc_runtime_suspend(struct device *dev)
++{
++	struct ingenic_sfc *sfc = spi_controller_get_devdata(dev_get_drvdata(dev));
++
++	clk_disable_unprepare(sfc->clk);
++	return 0;
++}
++
++static int ingenic_sfc_runtime_resume(struct device *dev)
++{
++	struct ingenic_sfc *sfc = spi_controller_get_devdata(dev_get_drvdata(dev));
++
++	return clk_prepare_enable(sfc->clk);
++}
++
++static DEFINE_RUNTIME_DEV_PM_OPS(ingenic_sfc_pm_ops, ingenic_sfc_runtime_suspend,
++				 ingenic_sfc_runtime_resume, NULL);
++
+ static const struct of_device_id ingenic_sfc_of_match[] = {
+ 	{ .compatible = "ingenic,x1600-sfc" },
+ 	{ .compatible = "ingenic,x2000-sfc" },
+@@ -340,6 +375,7 @@ static struct platform_driver ingenic_sfc_driver = {
+ 	.driver = {
+ 		.name = "ingenic-sfc",
+ 		.of_match_table = ingenic_sfc_of_match,
++		.pm = pm_ptr(&ingenic_sfc_pm_ops),
+ 	},
+ };
+ module_platform_driver(ingenic_sfc_driver);

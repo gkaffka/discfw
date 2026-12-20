@@ -1,3 +1,4 @@
+#include <disc/paths.h>
 #include <disc/settings.h>
 
 #include <errno.h>
@@ -232,7 +233,7 @@ const char *set_get(const char *key)
 	ensure();
 	if (i < 0)
 		return NULL;
-	return vals[i] ? vals[i] : set_defs[i].def;
+	return vals[i] && set_available(&set_defs[i]) ? vals[i] : set_defs[i].def;
 }
 
 int set_get_int(const char *key)
@@ -258,6 +259,11 @@ bool set_get_bool(const char *key)
 {
 	const char *v = set_get(key);
 	return v && v[0] == '1';
+}
+
+bool set_available(const struct set_def *d)
+{
+	return !d->cap || disc_has(d->cap);
 }
 
 bool set_needs_met(const struct set_def *d)

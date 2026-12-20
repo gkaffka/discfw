@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Wed, 25 Nov 2026 21:24:18 +0100
+Subject: [PATCH] serial: 8250_ingenic: X2000 rates up to a quarter of the
+ clock
+
+With 4 to 31 cycles a bit the X2000 port reaches uartclk/4, but the 8250 core
+caps the rate at uartclk/16 (1.5 Mbaud from 24 MHz). UPF_MAGIC_MULTIPLIER only
+widens that limit when the port has its own get_divisor(). 3 Mbaud for the
+BCM43438 Bluetooth is 8 cycles with a divisor of 1.
+---
+ drivers/tty/serial/8250/8250_ingenic.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/drivers/tty/serial/8250/8250_ingenic.c b/drivers/tty/serial/8250/8250_ingenic.c
+index 63c445ad4..6fd384f2e 100644
+--- a/drivers/tty/serial/8250/8250_ingenic.c
++++ b/drivers/tty/serial/8250/8250_ingenic.c
+@@ -335,6 +335,8 @@ static int ingenic_uart_probe(struct platform_device *pdev)
+ 	uart.port.regshift = 2;
+ 	uart.port.fifosize = cdata->fifosize;
+ 	if (cdata->bit_time) {
++		/* down to 4 cycles a bit: up to a quarter of the clock */
++		uart.port.flags |= UPF_MAGIC_MULTIPLIER;
+ 		uart.port.get_divisor = ingenic_uart_get_divisor;
+ 		uart.port.set_divisor = ingenic_uart_set_divisor;
+ 	}

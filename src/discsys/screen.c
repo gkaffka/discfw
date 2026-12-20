@@ -1,11 +1,14 @@
 #include "discsys.h"
 
+#include <disc/evdev.h>
 #include <disc/paths.h>
 #include <disc/settings.h>
 #include <fcntl.h>
 #include <glib-unix.h>
+#include <linux/fb.h>
 #include <linux/input.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/ioctl.h>
 #include <syslog.h>
 #include <unistd.h>
@@ -23,7 +26,8 @@
 #define DRAWN_TIMEOUT_MS 400
 
 static guint dim_src, off_src, wake_src, drawn_src;
-static bool waiting_drawn;
+static bool waiting_drawn, fb_panel;
+static char touch_inhibit[96];
 
 static void write_int(const char *path, int v)
 {
@@ -69,6 +73,34 @@ static void scanout(bool on)
 		unlink(mark);
 	else if ((fd = open(mark, O_WRONLY | O_CREAT | O_CLOEXEC, 0644)) >= 0)
 		close(fd);
+}
+
+/* Linux 7.4: an FB blank powers the panel and the display engine down; the touch controller sleeps while inhibited. */
+static void fb_blank(bool off)
+{
+	int fd;
+
+	if ((fd = open("/dev/fb0", O_RDWR | O_CLOEXEC)) >= 0) {
+		ioctl(fd, FBIOBLANK, off ? FB_BLANK_POWERDOWN : FB_BLANK_UNBLANK);
+		close(fd);
+	}
+	if (touch_inhibit[0])
+		write_int(touch_inhibit, off);
+}
+
+static void panel(bool on)
+{
+	if (fb_panel) {
+		fb_blank(!on);
+	} else if (on) {
+		scanout(true);
+		dev_ioctl(LCD_DEV, LCD_SLEEP_OUT);
+		dev_ioctl(TOUCH_DEV, TOUCH_WAKE);
+	} else {
+		dev_ioctl(TOUCH_DEV, TOUCH_SLEEP);
+		dev_ioctl(LCD_DEV, LCD_SLEEP_IN);
+		scanout(false);
+	}
 }
 
 static void stop(guint *src)
@@ -186,9 +218,7 @@ void screen_set(enum screen_state s, bool lock)
 		if (prev != SCR_OFF) {
 			sys.screen = SCR_OFF;
 			backlight(0);
-			dev_ioctl(TOUCH_DEV, TOUCH_SLEEP);
-			dev_ioctl(LCD_DEV, LCD_SLEEP_IN);
-			scanout(false);
+			panel(false);
 		}
 		screen_reschedule();
 		announce();
@@ -198,9 +228,7 @@ void screen_set(enum screen_state s, bool lock)
 	sys.last_activity = now_ms();
 	screen_reschedule();
 	if (prev == SCR_OFF) {
-		scanout(true);
-		dev_ioctl(LCD_DEV, LCD_SLEEP_OUT);
-		dev_ioctl(TOUCH_DEV, TOUCH_WAKE);
+		panel(true);
 		wake_src = g_timeout_add(PANEL_WAKE_MS, on_panel_awake, NULL);
 		return;
 	}
@@ -211,7 +239,11 @@ void screen_set(enum screen_state s, bool lock)
 
 void screen_ui_started(void)
 {
-	if (sys.screen == SCR_OFF)
+	if (sys.screen != SCR_OFF)
+		return;
+	if (fb_panel)
+		fb_blank(true);
+	else
 		scanout(false);
 }
 
@@ -267,12 +299,13 @@ void screen_init(void)
 
 	sys.screen = SCR_ON;
 	sys.last_activity = now_ms();
-	scanout(true);
-	dev_ioctl(LCD_DEV, LCD_SLEEP_OUT);
-	dev_ioctl(TOUCH_DEV, TOUCH_WAKE);
-	if (!sys.fake_hw && input_find("cst816t", path, sizeof(path)) == 0 &&
-	    (fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)) >= 0)
-		g_unix_fd_add(fd, G_IO_IN, on_touch, NULL);
+	fb_panel = !sys.fake_hw && access(LCD_DEV, F_OK);
+	if (!sys.fake_hw && evdev_find(EVDEV_TOUCH, path, sizeof(path)) >= 0) {
+		snprintf(touch_inhibit, sizeof(touch_inhibit), "/sys/class/input/%s/device/inhibited", strrchr(path, '/') + 1);
+		if ((fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)) >= 0)
+			g_unix_fd_add(fd, G_IO_IN, on_touch, NULL);
+	}
+	panel(true);
 	backlight(set_get_int("ui.brightness"));
 	screen_reschedule();
 }

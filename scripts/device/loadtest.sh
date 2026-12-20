@@ -2,7 +2,8 @@
 # On-device: play FILE on repeat; baseline, then CPU + SD + memory load. Counts PCM restarts and DMA pace misses.
 # Usage: setsid sh loadtest.sh FILE [SECONDS_PER_PHASE] [SD_DIR] > /tmp/load.log 2>&1 < /dev/null &
 M="mpc -h /run/mpd.sock"
-S=/proc/asound/card0/pcm3p/sub0
+. /usr/lib/discfw/kernel.sh
+S=$DAC_PCM
 file=$1
 secs=${2:-60}
 sd=${3:-/media/sd}

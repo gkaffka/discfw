@@ -1,0 +1,102 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Wed, 25 Nov 2026 19:42:26 +0100
+Subject: [PATCH] MIPS: generic: early console into uncached RAM
+
+earlycon=ramcon writes the kernel log to a ring at physical 0x2000
+through KSEG1. It survives a watchdog reset, for boards whose UART is
+not reachable; keep_bootcon keeps it after the real consoles start.
+
+(cherry picked from commit 5f1c23bb0963a20ec68c677cf644d03200e67078)
+---
+ arch/mips/generic/Makefile       |  1 +
+ arch/mips/generic/early-ramcon.c | 53 ++++++++++++++++++++++++++++++++
+ arch/mips/ingenic/Kconfig        |  7 +++++
+ 3 files changed, 61 insertions(+)
+ create mode 100644 arch/mips/generic/early-ramcon.c
+
+diff --git a/arch/mips/generic/Makefile b/arch/mips/generic/Makefile
+index a42c57dc1..41b9a4b11 100644
+--- a/arch/mips/generic/Makefile
++++ b/arch/mips/generic/Makefile
+@@ -13,5 +13,6 @@ obj-$(CONFIG_LEGACY_BOARD_SEAD3)	+= board-sead3.o
+ obj-$(CONFIG_LEGACY_BOARD_OCELOT)	+= board-ocelot.o
+ obj-$(CONFIG_MACH_INGENIC)			+= board-ingenic.o
+ obj-$(CONFIG_MACH_X2000)		+= board-ingenic-x2000.o
++obj-$(CONFIG_MIPS_EARLY_RAMCON)	+= early-ramcon.o
+ obj-$(CONFIG_VIRT_BOARD_RANCHU)		+= board-ranchu.o
+ obj-$(CONFIG_MACH_REALTEK_RTL)		+= board-realtek.o
+diff --git a/arch/mips/generic/early-ramcon.c b/arch/mips/generic/early-ramcon.c
+new file mode 100644
+index 000000000..915fe8dba
+--- /dev/null
++++ b/arch/mips/generic/early-ramcon.c
+@@ -0,0 +1,53 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * An early console into uncached RAM, for boards with no reachable UART: a ring that survives a watchdog reset and
++ * is read back from the next system. "earlycon=ramcon" puts it at physical 0x2000, "earlycon=ramcon,ADDR" elsewhere;
++ * "keep_bootcon" keeps it after the real consoles start.
++ *
++ * Layout: magic "RCON", write position, number of wraps, size of the ring; the ring follows.
++ */
++
++#include <linux/console.h>
++#include <linux/init.h>
++#include <linux/kernel.h>
++#include <linux/serial_core.h>
++#include <asm/addrspace.h>
++
++#define RAMCON_MAGIC	0x4e4f4352
++#define RAMCON_SIZE	0x4000
++
++struct ramcon {
++	u32 magic;
++	u32 pos;
++	u32 wraps;
++	u32 size;
++	char buf[];
++};
++
++static struct ramcon *ramcon;
++
++static void ramcon_write(struct console *con, const char *s, unsigned int n)
++{
++	struct ramcon *r = ramcon;
++	u32 cap = r->size;
++
++	while (n--) {
++		r->buf[r->pos] = *s++;
++		if (++r->pos == cap) {
++			r->pos = 0;
++			r->wraps++;
++		}
++	}
++}
++
++static int __init ramcon_setup(struct earlycon_device *dev, const char *opt)
++{
++	ramcon = (struct ramcon *)CKSEG1ADDR(dev->port.mapbase ? dev->port.mapbase : 0x2000);
++	ramcon->magic = RAMCON_MAGIC;
++	ramcon->pos = 0;
++	ramcon->wraps = 0;
++	ramcon->size = RAMCON_SIZE - sizeof(*ramcon);
++	dev->con->write = ramcon_write;
++	return 0;
++}
++EARLYCON_DECLARE(ramcon, ramcon_setup);
+diff --git a/arch/mips/ingenic/Kconfig b/arch/mips/ingenic/Kconfig
+index 27962609e..736002cbf 100644
+--- a/arch/mips/ingenic/Kconfig
++++ b/arch/mips/ingenic/Kconfig
+@@ -96,3 +96,10 @@ config MACH_X2000
+ 
+ config XBURST2_SMP
+ 	def_bool SMP && MACH_X2000
++
++config MIPS_EARLY_RAMCON
++	bool "Early console into uncached RAM (earlycon=ramcon)"
++	depends on MACH_INGENIC_SOC && SERIAL_EARLYCON
++	help
++	  A ring buffer at a fixed physical address that survives a watchdog
++	  reset, for boards whose UART is not reachable.

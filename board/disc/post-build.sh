@@ -45,7 +45,7 @@ install -d "$TARGET/fiio" "$TARGET/lib/firmware/wifi_bcm" "$TARGET/lib/firmware/
 for f in wifi_bcm/fw_bcm43438a1.bin wifi_bcm/nvram_ap6212a.txt bt_bcm/BCM4343A1_001.002.009.1026.1055.hcd; do
 	ln -sfn "/fiio/lib/firmware/$f" "$TARGET/lib/firmware/$f"
 done
-fiio=$(find "$TARGET" -type f \( -name '*.ko' -o -path "$TARGET/lib/firmware/*" ! -path "$TARGET/lib/firmware/wifi_bcm/config.txt" \))
+fiio=$(find "$TARGET" -type f \( -name '*.ko' -o -path "$TARGET/lib/firmware/*" \) ! -path "$TARGET/usr/lib/discfw/kernel/*" ! -path "$TARGET/lib/firmware/wifi_bcm/config.txt" ! -path "$TARGET/lib/firmware/brcm/*")
 if [ -n "$fiio" ]; then
 	echo "post-build: the image must not contain FiiO files (stale from disc-stock-blobs? delete them):" >&2
 	echo "$fiio" >&2

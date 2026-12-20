@@ -11,12 +11,15 @@ elif command -v podman > /dev/null; then
 else
 	ENGINE=docker
 fi
-if [ -d "$TOP/output/host" ] && [ ! -e "$TOP/output/.container" ]; then
-	echo "docker-build: output/ is from a build on the PC; remove it first: rm -rf output" >&2
+OUT=output
+[ "${MAINLINE:-}" = 1 ] && OUT=output-mainline
+for a in "$@"; do [ "$a" = MAINLINE=1 ] && OUT=output-mainline; done
+if [ -d "$TOP/$OUT/host" ] && [ ! -e "$TOP/$OUT/.container" ]; then
+	echo "docker-build: $OUT/ is from a build on the PC; remove it first: rm -rf $OUT" >&2
 	exit 1
 fi
-mkdir -p "$TOP/output" "$CCACHE"
-touch "$TOP/output/.container"
+mkdir -p "$TOP/$OUT" "$CCACHE"
+touch "$TOP/$OUT/.container"
 echo "docker-build: preparing the $IMAGE image with $ENGINE" >&2
 "$ENGINE" build -q -t "$IMAGE" --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" "$TOP/docker" > /dev/null
 [ $# -gt 0 ] || set -- make
@@ -24,4 +27,4 @@ USERNS=
 [ "$("$ENGINE" info -f '{{.Host.Security.Rootless}}' 2> /dev/null)" = true ] && USERNS=--userns=keep-id
 TTY=
 [ -t 0 ] && [ -t 1 ] && TTY=-it
-exec "$ENGINE" run --rm --init $TTY $USERNS --security-opt label=disable -v "$TOP:$TOP" -v "$CCACHE:/ccache" -e BR2_CCACHE_DIR=/ccache -e DISCFW_RELEASE -w "$TOP" "$IMAGE" "$@"
+exec "$ENGINE" run --rm --init $TTY $USERNS --security-opt label=disable -v "$TOP:$TOP" -v "$CCACHE:/ccache" -e BR2_CCACHE_DIR=/ccache -e DISCFW_RELEASE -e MAINLINE -w "$TOP" "$IMAGE" "$@"

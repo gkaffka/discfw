@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Thu, 26 Nov 2026 11:15:42 +0100
+Subject: [PATCH] MIPS: snowsky_disc_defconfig: no console on the USB serial
+ gadget
+
+As the last console= it was /dev/console: with no USB host reading, init
+blocked writing to it and never started the respawned services.
+---
+ arch/mips/configs/snowsky_disc_defconfig | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/arch/mips/configs/snowsky_disc_defconfig b/arch/mips/configs/snowsky_disc_defconfig
+index 3d636e172..a1847d356 100644
+--- a/arch/mips/configs/snowsky_disc_defconfig
++++ b/arch/mips/configs/snowsky_disc_defconfig
+@@ -214,5 +214,5 @@ CONFIG_SCHEDSTATS=y
+ # CONFIG_RCU_TRACE is not set
+ # CONFIG_FTRACE is not set
+ CONFIG_CMDLINE_BOOL=y
+-CONFIG_CMDLINE="earlycon=ramcon keep_bootcon loglevel=8 watchdog.open_timeout=45 console=ttyS3,115200 console=ttyGS0,115200"
++CONFIG_CMDLINE="earlycon=ramcon keep_bootcon loglevel=8 watchdog.open_timeout=45 console=ttyS3,115200"
+ # CONFIG_RUNTIME_TESTING_MENU is not set

@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Thu, 26 Nov 2026 02:40:35 +0100
+Subject: [PATCH] MIPS: dts: x2000: DPU, MIPI DSI and PWM
+
+---
+ arch/mips/boot/dts/ingenic/x2000.dtsi | 29 +++++++++++++++++++++++++++
+ 1 file changed, 29 insertions(+)
+
+diff --git a/arch/mips/boot/dts/ingenic/x2000.dtsi b/arch/mips/boot/dts/ingenic/x2000.dtsi
+index bfe2a9ba9..f30d22398 100644
+--- a/arch/mips/boot/dts/ingenic/x2000.dtsi
++++ b/arch/mips/boot/dts/ingenic/x2000.dtsi
+@@ -286,6 +286,18 @@ gpe: gpio@4 {
+ 			};
+ 		};
+ 
++		dsi: dsi@10075000 {
++			compatible = "ingenic,x2000-mipi-dsi";
++			reg = <0x10075000 0x200>, <0x10077000 0x200>;
++			interrupt-parent = <&intc>;
++			interrupts = <IRQ_MIPI_DSI>;
++			clocks = <&cgu X2000_CLK_DSI>;
++			clock-names = "pclk";
++			#address-cells = <1>;
++			#size-cells = <0>;
++			status = "disabled";
++		};
++
+ 		uart0: serial@10030000 {
+ 			compatible = "ingenic,x2000-uart", "ingenic,x1000-uart";
+ 			reg = <0x10030000 0x100>;
+@@ -514,6 +526,23 @@ sfc: spi@13440000 {
+ 			status = "disabled";
+ 		};
+ 
++		dpu: display-controller@13050000 {
++			compatible = "ingenic,x2000-dpu";
++			reg = <0x13050000 0x10000>;
++			interrupt-parent = <&intc>;
++			interrupts = <IRQ_LCD>;
++			clocks = <&cgu X2000_CLK_LCD>;
++			status = "disabled";
++		};
++
++		pwm: pwm@134c0000 {
++			compatible = "ingenic,x2000-pwm";
++			reg = <0x134c0000 0x1000>;
++			#pwm-cells = <3>;
++			clocks = <&cgu X2000_CLK_PWM>;
++			status = "disabled";
++		};
++
+ 		audio: audio-controller@134d0000 {
+ 			compatible = "ingenic,x2000-as";
+ 			reg = <0x134d0000 0xd000>;

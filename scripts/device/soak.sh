@@ -2,7 +2,8 @@
 # On-device soak: shuffle-play the current queue for N seconds with periodic skip bursts; log anomalies + resources.
 # Usage: nohup sh soak.sh SECONDS > /tmp/soak.log 2>&1 &
 M="mpc -h /run/mpd.sock"
-S=/proc/asound/card0/pcm3p/sub0
+. /usr/lib/discfw/kernel.sh
+S=$DAC_PCM
 dur=${1:-1800}
 start=$(cut -d. -f1 /proc/uptime)
 bad=0

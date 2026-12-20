@@ -1,0 +1,109 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Wed, 25 Nov 2026 22:29:48 +0100
+Subject: [PATCH] MIPS: xburst2: take over CPUs parked by the loader through
+ their mailbox
+
+discjump starts this kernel from the stock one with CPU1 out of reset, spinning
+in a loop that polls a mailbox word in reserved low RAM. A reset of that thread
+hangs the SoC; jumping it to the start code does not. A running CPU that shows
+the park flag is started that way, so the Disc runs on both CPUs and the second
+thread no longer spins. defconfig: no nosmp.
+---
+ arch/mips/configs/snowsky_disc_defconfig |  2 +-
+ arch/mips/kernel/smp-xburst2.c           | 34 ++++++++++++++++++++++--
+ 2 files changed, 33 insertions(+), 3 deletions(-)
+
+diff --git a/arch/mips/configs/snowsky_disc_defconfig b/arch/mips/configs/snowsky_disc_defconfig
+index c842527df..9e87e1543 100644
+--- a/arch/mips/configs/snowsky_disc_defconfig
++++ b/arch/mips/configs/snowsky_disc_defconfig
+@@ -190,5 +190,5 @@ CONFIG_SCHEDSTATS=y
+ # CONFIG_RCU_TRACE is not set
+ # CONFIG_FTRACE is not set
+ CONFIG_CMDLINE_BOOL=y
+-CONFIG_CMDLINE="earlycon=ramcon keep_bootcon nosmp loglevel=8 watchdog.open_timeout=45 console=ttyS3,115200 console=ttyGS0,115200"
++CONFIG_CMDLINE="earlycon=ramcon keep_bootcon loglevel=8 watchdog.open_timeout=45 console=ttyS3,115200 console=ttyGS0,115200"
+ # CONFIG_RUNTIME_TESTING_MENU is not set
+diff --git a/arch/mips/kernel/smp-xburst2.c b/arch/mips/kernel/smp-xburst2.c
+index a7819791c..0267624d4 100644
+--- a/arch/mips/kernel/smp-xburst2.c
++++ b/arch/mips/kernel/smp-xburst2.c
+@@ -11,7 +11,8 @@
+  * code stops a CPU, but the machine freezes when the CPU's reset is released
+  * again, so a CPU that went offline could not come back. How a thread of this
+  * core is restarted while the other runs is not known, and the X2000 does not
+- * offer CPU hotplug until it is.
++ * offer CPU hotplug until it is. A CPU parked in a loop by the loader that
++ * started this kernel is taken over without a reset.
+  */
+ 
+ #include <linux/bits.h>
+@@ -42,6 +43,15 @@
+ #define CCU_RER		0x0f00	/* where a CPU starts when its reset ends */
+ #define CCU_MBR(cpu)	(0x1000 + 4 * (cpu))
+ 
++/*
++ * A CPU that the kernel before this one left running, parked by discjump (the
++ * Snowsky Disc's loader from its stock kernel): it stores PARK_MAGIC in its
++ * flag word, then polls its mailbox word and jumps to the address found there.
++ */
++#define PARK_FLAG(cpu)		((u32 *)CKSEG1ADDR(0x7fe0 + 4 * (cpu)))
++#define PARK_MAILBOX(cpu)	((u32 *)CKSEG1ADDR(0x7ff0 + 4 * (cpu)))
++#define PARK_MAGIC		0x7a2c
++
+ /* in the start code */
+ #define REG_V0		2
+ #define REG_V1		3
+@@ -55,6 +65,7 @@ static struct {
+ 	raw_spinlock_t mbox_lock[NR_CPUS];
+ 	unsigned long entry;	/* the start code */
+ 	unsigned long sp, gp;	/* of the CPU that is being started */
++	unsigned long parked;	/* CPUs out of reset, waiting in discjump's loop */
+ } xburst2_smp;
+ 
+ static void ccu_set(unsigned int reg, unsigned int cpu)
+@@ -166,6 +177,7 @@ static void __init xburst2_smp_setup(void)
+ {
+ 	unsigned int cpu, cpus = 0;
+ 	struct device_node *np;
++	unsigned long running;
+ 
+ 	for_each_of_cpu_node(np)
+ 		cpus++;
+@@ -177,9 +189,17 @@ static void __init xburst2_smp_setup(void)
+ 	 * this one (discjump, kexec): putting a running thread into reset
+ 	 * hangs the SoC, so it stays where it parks and this kernel uses one.
+ 	 */
+-	if (cpus > 1 && (readl(xburst2_smp.ccu + CCU_CSRR) & 0xfffe) != 0xfffe) {
++	running = cpus > 1 ? ~readl(xburst2_smp.ccu + CCU_CSRR) & GENMASK(cpus - 1, 1) : 0;
++	for (cpu = 1; cpu < cpus; cpu++)
++		if ((running & BIT(cpu)) && READ_ONCE(*PARK_FLAG(cpu)) == PARK_MAGIC)
++			xburst2_smp.parked |= BIT(cpu);
++	if (running && running != xburst2_smp.parked) {
+ 		pr_warn("XBurst2: the other CPUs were left running, using one\n");
++		xburst2_smp.parked = 0;
+ 		cpus = 1;
++	} else if (running) {
++		pr_info("XBurst2: CPUs %#lx parked, starting them through their mailbox\n",
++			xburst2_smp.parked);
+ 	} else {
+ 		writel(0, xburst2_smp.ccu + CCU_MIMR);
+ 		writel(0xfffe, xburst2_smp.ccu + CCU_CSRR);
+@@ -229,6 +249,16 @@ static int xburst2_boot_secondary(int cpu, struct task_struct *idle)
+ {
+ 	u32 reset;
+ 
++	if (xburst2_smp.parked & BIT(cpu)) {
++		xburst2_smp.sp = __KSTK_TOS(idle);
++		xburst2_smp.gp = (unsigned long)task_thread_info(idle);
++		wmb();
++		WRITE_ONCE(*PARK_FLAG(cpu), 0);
++		WRITE_ONCE(*PARK_MAILBOX(cpu), CKSEG1ADDR(xburst2_smp.entry));
++		xburst2_smp.parked &= ~BIT(cpu);
++		return 0;
++	}
++
+ 	writel(xburst2_smp.entry, xburst2_smp.ccu + CCU_RER);
+ 
+ 	reset = readl(xburst2_smp.ccu + CCU_CSRR) | BIT(cpu);

@@ -1,0 +1,80 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Thu, 26 Nov 2026 14:53:37 +0100
+Subject: [PATCH] pinctrl: ingenic: serialize the shadow register sequences
+
+On the X1000 and later, a pin is reconfigured by staging set/clear bits in the shared port Z registers and then loading them into one port with GID2LD; the load consumes everything staged so far. Two sequences that interleave (two CPUs, or preemption) hand one pin's changes to the other's port. On the Snowsky Disc the two SDHCI controllers probe asynchronously side by side: the Wi-Fi one's power sequence configured PD1 as an output while the microSD one muxed PE1 (CMD), PD1's load took PE1's INT/MSK/PAT1 changes, and PE1 stayed a GPIO input, so the card never answered. Ingenic's SDK driver takes a lock for the same sequence.
+---
+ drivers/pinctrl/pinctrl-ingenic.c | 17 +++++++++++++----
+ 1 file changed, 13 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/pinctrl/pinctrl-ingenic.c b/drivers/pinctrl/pinctrl-ingenic.c
+index 4c0a9c1a5..ec36709b0 100644
+--- a/drivers/pinctrl/pinctrl-ingenic.c
++++ b/drivers/pinctrl/pinctrl-ingenic.c
+@@ -7,6 +7,7 @@
+  * Copyright (c) 2019, 2020 周琰杰 (Zhou Yanjie) <zhouyanjie@wanyeetech.com>
+  */
+ 
++#include <linux/cleanup.h>
+ #include <linux/compiler.h>
+ #include <linux/gpio/driver.h>
+ #include <linux/interrupt.h>
+@@ -18,6 +19,7 @@
+ #include <linux/regmap.h>
+ #include <linux/seq_file.h>
+ #include <linux/slab.h>
++#include <linux/spinlock.h>
+ 
+ #include <linux/pinctrl/consumer.h>
+ #include <linux/pinctrl/pinconf-generic.h>
+@@ -141,6 +143,9 @@ struct ingenic_pinctrl {
+ 	const struct ingenic_chip_info *info;
+ 
+ 	struct gpio_chip *gc;
++
++	/* the X1000+ shadow registers: one staging set for all ports */
++	spinlock_t shadow_lock;
+ };
+ 
+ struct ingenic_gpio_chip {
+@@ -3641,10 +3646,11 @@ static void irq_set_type(struct ingenic_gpio_chip *jzgc,
+ 	}
+ 
+ 	if (is_soc_or_above(jzgc->jzpc, ID_X1000)) {
+-		ingenic_gpio_shadow_set_bit(jzgc, reg2, offset, val1);
+-		ingenic_gpio_shadow_set_bit(jzgc, reg1, offset, val2);
+-		ingenic_gpio_shadow_set_bit_load(jzgc);
+-
++		scoped_guard(spinlock_irqsave, &jzgc->jzpc->shadow_lock) {
++			ingenic_gpio_shadow_set_bit(jzgc, reg2, offset, val1);
++			ingenic_gpio_shadow_set_bit(jzgc, reg1, offset, val2);
++			ingenic_gpio_shadow_set_bit_load(jzgc);
++		}
+ 		if (is_soc_or_above(jzgc->jzpc, ID_X1600))
+ 			ingenic_gpio_set_bit(jzgc, X2000_GPIO_EDG, offset, val3);
+ 	} else {
+@@ -3982,6 +3988,7 @@ static int ingenic_pinmux_set_pin_fn(struct ingenic_pinctrl *jzpc,
+ 			'A' + offt, idx, func);
+ 
+ 	if (is_soc_or_above(jzpc, ID_X1000)) {
++		guard(spinlock_irqsave)(&jzpc->shadow_lock);
+ 		ingenic_shadow_config_pin(jzpc, pin, JZ4770_GPIO_INT, false);
+ 		ingenic_shadow_config_pin(jzpc, pin, GPIO_MSK, false);
+ 		ingenic_shadow_config_pin(jzpc, pin, JZ4770_GPIO_PAT1, func & 0x2);
+@@ -4051,6 +4058,7 @@ static int ingenic_pinmux_gpio_set_direction(struct pinctrl_dev *pctldev,
+ 			'A' + offt, idx, input ? "in" : "out");
+ 
+ 	if (is_soc_or_above(jzpc, ID_X1000)) {
++		guard(spinlock_irqsave)(&jzpc->shadow_lock);
+ 		ingenic_shadow_config_pin(jzpc, pin, JZ4770_GPIO_INT, false);
+ 		ingenic_shadow_config_pin(jzpc, pin, GPIO_MSK, true);
+ 		ingenic_shadow_config_pin(jzpc, pin, JZ4770_GPIO_PAT1, input);
+@@ -4549,6 +4557,7 @@ static int __init ingenic_pinctrl_probe(struct platform_device *pdev)
+ 
+ 	jzpc->dev = dev;
+ 	jzpc->info = chip_info;
++	spin_lock_init(&jzpc->shadow_lock);
+ 
+ 	pctl_desc = devm_kzalloc_obj(&pdev->dev, *pctl_desc);
+ 	if (!pctl_desc)
