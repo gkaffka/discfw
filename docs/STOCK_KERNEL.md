@@ -20,7 +20,7 @@ discfw runs on the Linux 4.4.94 kernel of FiiO firmware V2.57 (`xImage`, SHA-256
 The image does not contain these files.
 
 - `S11modules` mounts the root file system of FiiO's recovery system (`mtd4`, `/dev/mtdblock_bbt_ro4`, squashfs) read-only at `/fiio`. It stays mounted until shutdown.
-- The installers write discfw only to a player with FiiO's V2.57 recovery system (recovery 18). Thus all players have these exact files.
+- The installers write discfw only to a player with FiiO's recovery system recovery 18. V2.57 and V2.73 contain the same recovery 18. Thus all players have these exact files.
 - `/usr/libexec/discfw/fiio-insmod NAME` checks a module against `/etc/fiio/sha256`. Then it loads the module with the parameters in `/etc/fiio/modules`. These parameters are the same as in FiiO's V2.57 `.sh` scripts. The `soc_msc.sh` of the recovery system is different (`msc1_cd_method=cd-internal`).
 - `S35radio` checks the radio firmware against `/etc/fiio/sha256` before it loads `bcmdhd`. `/lib/firmware/wifi_bcm/` and `bt_bcm/` contain symlinks into `/fiio`. These are the paths that are built into `bcmdhd` and `S35radio`.
 - If a file is not there or its hash is incorrect, discfw writes a log message (`logread | grep fiio`). Then it continues without that part. Without `soc_msc`, there is no microSD card, no Wi-Fi and no Bluetooth.

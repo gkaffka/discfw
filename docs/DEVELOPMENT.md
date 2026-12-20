@@ -44,6 +44,16 @@ The player has 256 MiB of NAND flash memory in 8 partitions. Linux calls each pa
 - To write `mtd2`, use the flasher app (`flasher-app/`):
   - `discfw-flasher install` writes the image in mask-ROM mode.
   - `discfw-flasher update` writes only the changed blocks while discfw runs on the player. Refer to [Test without flashing](#test-without-flashing).
+- Before a write, the flasher checks the image file (`flasher-app/crates/core/src/image.rs`):
+  - It accepts a FiiO root file system only if its length and SHA-256 agree with the V2.57 or V2.73 root file system. After the data, the file must contain only zeros.
+  - Any other image must be squashfs 4.0 with LZO compression, because the stock kernel mounts only LZO.
+  - The file must contain all of its squashfs data. The data must fit in 96 MiB (768 blocks).
+  - The image must contain `/linuxrc`, `/sbin/init`, `/etc/inittab`, `/usr/sbin/chroot` and the folders `/oldroot` and `/usr/data`. Line 1 of `/etc/discfw-release` must start with `discfw`.
+  - For `update`, the image must also contain `/usr/sbin/discflash`.
+- FiiO's systems (V2.57, V2.73 and the recovery system) contain mtd-utils 2.1.1. Its `nanddump` and `nandwrite` skip bad blocks by default:
+  - A `nanddump` of a full partition with bad blocks is shorter than the partition.
+  - The `-s` offset of both tools includes bad blocks. If bad blocks are before it, the same offset in the image is 128 KiB lower for each bad block. To count only good blocks, add `--skip-bad-blocks-to-start`.
+- FiiO's V2.73 can start third-party apps from the microSD card. An app can write its own recovery system to `mtd4`. Then the flasher refuses the player, because `mtd4` is not recovery 18. If the files in `mtd4` are different, discfw does not load them ([FiiO files](STOCK_KERNEL.md#fiio-files-discfw-uses)).
 - For NAND data (page size, block size, bad blocks), refer to [HARDWARE.md](HARDWARE.md#flash).
 
 ## Build

@@ -38,13 +38,15 @@ This page gives the facts about the FiiO Snowsky Disc that are important for dis
 For the partitions (`mtd0`…`mtd7`) and the parts that discfw writes, refer to [DEVELOPMENT.md](DEVELOPMENT.md#flash-partitions).
 
 - NAND: 2 KiB pages, 128 KiB blocks, 2048 blocks, ECC on the chip.
-- FiiO's V2.57 kernel supports 21 chips of this size from 10 manufacturers. The flasher accepts all of these chips (`flasher-app/writer/chips.h`).
+- FiiO's V2.57 and V2.73 kernels have the same chip tables. They support 21 chips of this size from 10 manufacturers. The flasher accepts all of these chips (`flasher-app/writer/chips.h`).
   - For each chip, the flasher uses the same ECC status and cache-read address width as that kernel.
   - On the 6 two-plane chips, it also sets the plane bit as that kernel does: column bit 12 = block bit 0.
+  - At the start, the flasher reads the protection register (A0h) and the configuration register (B0h). Before it writes, it clears the protection bits. Before each step, it sets the ECC bit. At the end, it writes back the values that it read at the start.
 - The stock kernel reads mtd2 through `mtdblock_bbt_ro`, which skips bad blocks.
   - A block is bad if byte 0 in the spare area of its first page is not FFh. The kernel reads this byte with ECC on.
   - The kernel keeps no bad-block table.
   - The flasher uses the same rule, so the kernel finds each image block at the position that it expects.
+  - Bad blocks can be in the image area. On the player that we read, `mtd2` has bad blocks 220, 470, 720 and 970. `mtd4` has 1 bad block, and `mtd7` has 2. Block 220 starts at 27.5 MiB into `mtd2`.
 - The flasher app writes only the used blocks. It does not write a block that already holds the same data. `discflash` (the update over USB or over Wi-Fi) writes only the blocks that are different.
 
 ## Boot chain
