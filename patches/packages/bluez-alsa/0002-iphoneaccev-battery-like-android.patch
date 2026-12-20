@@ -1,0 +1,20 @@
+From: discfw
+Subject: [PATCH] rfcomm: map the Apple battery level 0-9 to 10-100 %, as Android does
+
+AT+IPHONEACCEV reports the battery as a level 0-9. level * 100 / 9 gave
+0, 11 ... 88, 100 %, while phones show (level + 1) * 10 for the same
+headset (AOSP RemoteDevices.getBatteryLevelFromAppleBatteryVsc). Use that,
+and treat a level outside 0-9 as unknown.
+---
+--- a/src/ba-rfcomm.c
++++ b/src/ba-rfcomm.c
+@@ -815,7 +815,8 @@
+ 		switch (tmp = *strsep(&ptr, ",")) {
+ 		case '1':
+ 			if (ptr != NULL) {
+-				d->battery.charge = atoi(strsep(&ptr, ",")) * 100 / 9;
++				const int level = atoi(strsep(&ptr, ","));
++				d->battery.charge = level >= 0 && level <= 9 ? (level + 1) * 10 : -1;
+ 				bluealsa_dbus_rfcomm_update(r, BA_DBUS_RFCOMM_UPDATE_BATTERY);
+ 				bluez_battery_provider_update(d);
+ 			}

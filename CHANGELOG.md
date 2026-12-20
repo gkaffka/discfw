@@ -8,6 +8,8 @@
 
 ### Fixed
 
+- Bluetooth headphones that send only 10 battery levels: the player shows 10 %, 20 % … 100 %, the same as a phone (was 0, 11, 22 … 88, 100 %).
+
 ### Misc
 
 - Flasher supports 2.73 stock firmware
