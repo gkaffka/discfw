@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Mon, 21 Dec 2026 20:27:36 +0100
+Subject: [PATCH] drm/panel: st77916: shorter power-up
+
+The stock table ends in SLPIN, which forces a 200 ms wait before SLPOUT.
+Drop it: the panel leaves reset in sleep-in mode, and the 120 ms after
+reset is spent before the table. Send the table without a delay after
+each packet, and wait for SLPOUT to leave instead of 120 ms: the
+backlight stays off while the booster settles (discsys turns it on
+120 ms after the unblank at the earliest).
+---
+ drivers/gpu/drm/panel/panel-sitronix-st77916.c | 10 +++-------
+ 1 file changed, 3 insertions(+), 7 deletions(-)
+
+--- a/drivers/gpu/drm/panel/panel-sitronix-st77916.c
++++ b/drivers/gpu/drm/panel/panel-sitronix-st77916.c
+@@ -204,9 +204,7 @@
+ 	CMD(0xf3, 0x00, 0x01),
+ 	CMD(0xf0, 0x00, 0x00),
+ 	CMD(0x21),
+-	CMD(0x10),
+ 	CMD(0x28),
+-	/* MADCTL, DISPON, then SLPOUT after 120 ms: the stock order */
+ 	CMD(0x36, 0x00, 0x00),
+ 	CMD(0x29, 0x00, 0x00),
+ };
+@@ -242,12 +240,10 @@
+ 	.type		= DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED,
+ };
+ 
+-/* the host resets itself into video mode once prepare() returns: let the last packet leave first, as stock does */
+ static int st77916_write(struct st77916 *ctx, const u8 *buf, size_t len)
+ {
+ 	int ret = mipi_dsi_dcs_write_buffer(ctx->dsi, buf, len);
+ 
+-	usleep_range(1000, 1500);
+ 	return ret < 0 ? ret : 0;
+ }
+ 
+@@ -268,12 +264,12 @@
+ 		if (ret)
+ 			goto fail;
+ 	}
+-	/* the table ends in SLPIN; at ~120 ms after it the panel still ignores SLPOUT */
+-	msleep(200);
++	/* more than 120 ms after the reset; the booster settles while the backlight is still off */
+ 	ret = st77916_write(ctx, st77916_slpout, sizeof(st77916_slpout));
+ 	if (ret)
+ 		goto fail;
+-	msleep(120);
++	/* the host switches to video mode once prepare() returns: let SLPOUT leave first */
++	usleep_range(5000, 6000);
+ 	return 0;
+ 
+ fail:

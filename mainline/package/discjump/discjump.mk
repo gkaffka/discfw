@@ -21,6 +21,7 @@ define DISCJUMP_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(DISCJUMP_BOOT)/powerkey $(TARGET_DIR)/usr/lib/discfw/kernel/powerkey
 	$(INSTALL) -D -m 0755 $(DISCJUMP_BOOT)/modprobe $(TARGET_DIR)/usr/lib/discfw/kernel/modprobe
 	$(INSTALL) -D -m 0755 $(DISCJUMP_BOOT)/usbpower $(TARGET_DIR)/usr/lib/discfw/kernel/usbpower
+	$(INSTALL) -D -m 0755 $(DISCJUMP_BOOT)/bootlog $(TARGET_DIR)/usr/lib/discfw/kernel/bootlog
 	$(INSTALL) -D -m 0755 $(DISCJUMP_BOOT)/S15mainline $(TARGET_DIR)/etc/init.d/S15mainline
 endef
 

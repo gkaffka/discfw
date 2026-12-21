@@ -1,6 +1,9 @@
 #!/bin/sh
-# Keeps U-Boot's logo on screen (the image is one corner pixel) and adds a progress bar that rcS advances.
+# Keeps the stock kernel's logo on screen (the image is one corner pixel) and adds a progress bar that rcS advances.
+# Linux 7.4 resets the panel, so there is no logo to keep: the backlight stays off until the UI has drawn.
 [ "$1" = start ] || exit 0
+. /usr/lib/discfw/kernel.sh
+[ "$KERNEL" = mainline ] && exit 0
 F=/run/splash.fifo
 rm -f $F
 mkfifo $F && fbsplash -s /usr/share/discfw/splash.ppm -i /etc/fbsplash.cfg -d /dev/fb0 -f $F &

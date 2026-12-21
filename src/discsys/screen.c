@@ -24,6 +24,7 @@
 #define DPU_DEBUG "/sys/class/graphics/fb0/device/debug/"
 #define PANEL_WAKE_MS 120
 #define DRAWN_TIMEOUT_MS 400
+#define FIRST_DRAWN_TIMEOUT_MS 20000
 
 static guint dim_src, off_src, wake_src, drawn_src;
 static bool waiting_drawn, fb_panel;
@@ -306,6 +307,7 @@ void screen_init(void)
 			g_unix_fd_add(fd, G_IO_IN, on_touch, NULL);
 	}
 	panel(true);
-	backlight(set_get_int("ui.brightness"));
+	waiting_drawn = true;
+	drawn_src = g_timeout_add(FIRST_DRAWN_TIMEOUT_MS, on_drawn_timeout, NULL);
 	screen_reschedule();
 }

@@ -2,7 +2,7 @@
 
 One goal of discfw is to replace FiiO's 4.4.94 kernel with mainline Linux. A port to **Linux 7.4** has almost the same features as discfw on the stock kernel. It is a second build of this tree: `make MAINLINE=1` builds the same rootfs as `make`, plus Linux 7.4 in `/usr/lib/discfw/kernel/`. Releases and OTA updates contain only the stock-kernel image. CI builds the 7.4 image as an artifact.
 
-The port reached feature parity in 2026-11 on a separate branch, but boots from NAND were not reliable. The fixes for the known causes are in the tree now (see Open issues). The merged build was not yet run on the player.
+The port reached feature parity in 2026-11 on a separate branch, but boots from NAND were not reliable. The fixes for the known causes are in the tree now. On 2026-12-21, the merged build started Linux 7.4 from NAND at each of 11 boots: 1 from the stock kernel and 10 reboots from Linux 7.4.
 
 ## Boot
 
@@ -23,6 +23,7 @@ The image keeps the 7.4 files in `/usr/lib/discfw/kernel/`:
 | `modules/`, `modprobe` | the radio drivers, and the helper that loads a module when the kernel asks for one |
 | `inittab.rescue`, `powerkey` | the rescue shell |
 | `usbpower` | binds the USB gadget only while USB power is present |
+| `bootlog` | while `/usr/data/discfw/boot/bootlog` exists, records the state of the UI, the daemons and the blocked tasks after each boot (open issue 1) |
 
 The image also has `/etc/init.d/S15mainline`. On Linux 7.4 only, it writes the list of missing features, sets ALSA to PCM 0, starts `usbpower` and removes `linux-trying` (step 5).
 
@@ -30,7 +31,7 @@ An image without these files boots only the stock kernel. To go back to the stoc
 
 ## How it works
 
-- **Kernel:** kernel.org v7.4 with 62 patches in `mainline/package/disc-linux/`. The platform code comes from [datel-os/k1-linux](https://github.com/datel-os/k1-linux), a kernel for the Creality K1, which also has an X2000. The build stops if the kernel configuration lacks an option that the shared user space needs (`DEVMEM`, `COMPAT_32BIT_TIME`, `SQUASHFS_LZO`, `MIPS_O32_FP64_SUPPORT`, `MTD_BLOCK_BBT_RO`).
+- **Kernel:** kernel.org v7.4 with 66 patches in `mainline/package/disc-linux/`. The platform code comes from [datel-os/k1-linux](https://github.com/datel-os/k1-linux), a kernel for the Creality K1, which also has an X2000. The build stops if the kernel configuration lacks an option that the shared user space needs (`DEVMEM`, `COMPAT_32BIT_TIME`, `SQUASHFS_LZO`, `MIPS_O32_FP64_SUPPORT`, `MTD_BLOCK_BBT_RO`).
 - **NAND:** a mainline SFC driver from the HiBy R1 (X1600) work, with support for the XT26G02C. Each partition gave the same bytes as on the stock kernel. The user data (UBIFS on UBI) mounted read-write. `mtdblock_bbt_ro` gives the bad-block-skipping block devices of the stock kernel, so `/fiio` (mtd4), `discflash` and `disc-verify` work on both kernels.
 - **Audio:** a new `x2000-as` ASoC driver (AS-DMA → BAIC3) with fractional I2S clocks, and the mainline `cs43130` driver in dual-mono mode. The rates from 32 kHz to 384 kHz played correctly. discd sets the volume and the filter through the ALSA controls of the 2 chips; the codec driver powers them down 5 s after a stream.
 - **Display and input:** new drivers for the X2000 DPU, the MIPI DSI glue, the ST77916 panel and the PWM backlight. Touch uses `cst816x`, and the buttons use `gpio-keys` (no hardware gestures: discsys times presses itself).
@@ -55,18 +56,57 @@ The programs and scripts find out at run time which kernel runs:
 - The USB storage and USB DAC modes: the kernel has no mass-storage or UAC2 gadget function.
 - The `wideband` DAC filter.
 
+## FiiO files on Linux 7.4
+
+Linux 7.4 loads no FiiO module. It uses only 2 FiiO files, from the recovery rootfs in mtd4 (mounted at `/fiio`). `S35radio` does a check of their SHA-256 before it loads the radio drivers. The goal is to remove the 2 files.
+
+| File in `/fiio/lib/firmware/` | Use | Replacement |
+|---|---|---|
+| `wifi_bcm/nvram_ap6212a.txt` | The Wi-Fi board settings of the AMPAK AP6212A module: crystal, transmit power limits and power amplifier coefficients. `brcmfmac` loads it as `brcmfmac43430-sdio.fiio,snowsky-disc.txt`. | `brcm/brcmfmac43430-sdio.AP6212.txt` in linux-firmware (GPL-2.0+, Linaro 2018) is for the same module. It is not equal to FiiO's file. |
+| `bt_bcm/BCM4343A1_001.002.009.1026.1055.hcd` | The Bluetooth patch for the ROM of the BCM43438A1 (AMPAK build `AP6212A1_CL1`, 26 MHz). `hci_uart` loads it as `BCM43430A1.hcd`. | None found. |
+
+### Wi-Fi settings
+
+The 2 files have the same crystal (26 MHz) and board type (0x0726). These values are different (FiiO's file, then the linux-firmware file):
+
+- Maximum transmit power `maxp2ga0`: 80, then 90. The unit is 0.25 dBm, so 20 dBm, then 22.5 dBm.
+- Power amplifier coefficients `pa2ga0`: `-215,5267,-656`, then `-168,7161,-820`.
+- Power offsets for each rate: `cckbw202gpo`, `legofdmbw202gpo` and `mcsbw202gpo`.
+- OFDM filter type: 18, then 7.
+- Only FiiO's file has `glitch_based_crsmin`, `noccpwrlmt`, `ofdmdigfilttypebe` and 4 host interface entries (`hostrdy`, `hostwake`, `usbrdy`, `usbrdydelay`).
+
+The power amplifier coefficients control the transmit power, so the linux-firmware file can give a different transmit power on the Disc. Before you use it, compare the 2 files on the player. Measure the throughput, the signal level at the access point and the battery current while Wi-Fi sends data.
+
+### Bluetooth patch
+
+linux-firmware has no patch for this chip. The patch of the Raspberry Pi 3 (`BCM43430A1.hcd` in the `bluez-firmware` of RPi-Distro) is for a 37.4 MHz crystal, so it is not correct for the Disc.
+
+Without a patch, the chip runs its ROM firmware. But then `bcm_setup` in `hci_bcm` stops before it sets the UART speed, so Bluetooth stays at 115200 baud. This speed is too low for A2DP. To test the ROM firmware, change `bcm_setup` to set the speed (3 Mbaud) also when there is no patch. Then test the pairing, A2DP with each codec, Bluetooth and Wi-Fi at the same time, and the battery current.
+
+### After the 2 files
+
+When Linux 7.4 does not need the 2 files, it does not use mtd4. These parts are then the remaining blobs:
+
+- The FiiO boot loader in mtd0 and the stock kernel in mtd1, which starts first (open issue 4).
+- The Cypress Wi-Fi firmware and its CLM file, from linux-firmware (`LICENCE.cypress`).
+
 ## Open issues
 
-1. **Black screen after a cold boot on battery power.** If you power on without USB, the logo shows, and then the screen is black with the backlight on. The system runs, but the main loop of the UI does not run. The UI recovers a few seconds after you connect USB. The cause is not known.
-2. **To do: check the microSD card after a reboot (not confirmed).** In one test, no card was found after two reboots on 7.4. But the card was out of the slot at that time, so the cause is not known. A possible cause, from the code only: at each shutdown and reboot, Linux 7.4 sends the card an SD power-off notification (`mmc_sd_ops.shutdown` = `mmc_sd_suspend` → `sd_poweroff_notify`, in Linux since 5.17). A card that supports it then waits for its power to go off. The card slot of the Disc has no power switch (no `vmmc-supply`), so after a reboot such a card is still powered and may not answer until a power cycle. The stock kernel does not send the notification. Test: put the card in, boot 7.4, reboot, and make sure that the card is found. If the card is missing: in `_mmc_sd_suspend`, do not send the notification on a restart when the host has no `vmmc` regulator, and deselect the card as for cards without the feature. Then do a check of 7.4 → 7.4, 7.4 → stock and the watchdog fallback on the player.
+1. **Black screen after a cold boot on battery power: not seen again.** In 2026-11, after a power-on without USB, the logo showed, and then the screen was black with the backlight on. The system ran, but the main loop of the UI did not run until USB was connected. On 2026-12-21, the UI came up at a cold boot on battery power. The cause of the failure is not known. To record the state of the system at such a boot, create `/usr/data/discfw/boot/bootlog`. Then each boot on Linux 7.4 writes `/usr/data/discfw/bootlog/N.log` for approximately 5 minutes. The 4 newest logs stay.
+2. **The microSD card after a reboot: not seen again.** In one test, no card was found after two reboots on 7.4, but the card was out of the slot at that time. On 2026-12-21, a 1 TB SDXC card was found and mounted after each of 10 reboots from Linux 7.4. A possible cause, if a card is missing after a reboot: at each shutdown and reboot, Linux 7.4 sends the card an SD power-off notification (`mmc_sd_ops.shutdown` = `mmc_sd_suspend` → `sd_poweroff_notify`, in Linux since 5.17). The card slot of the Disc has no power switch (no `vmmc-supply`), so such a card stays powered and may not answer until a power cycle. Then, in `_mmc_sd_suspend`, do not send the notification on a restart when the host has no `vmmc` regulator.
 3. Some fixes were not checked on the player:
    - The power-hold on battery power (5 s).
    - The microSD card on repeated cold boots.
    - The Power button in the rescue shell.
    - Rescue only after a watchdog reset.
 4. The stock kernel still runs first and sets up the charger, the fuel gauge and the USB-C chip. To remove the stock kernel from the chain, 7.4 must have support for the battery profile of the fuel gauge and for the USB-C chip. Also, 7.4 must be written to mtd1. The writer of the flasher app can be the base for that write. Mask-ROM mode is still available to go back.
-5. Not done: long playback tests, skip stress tests, and a suspend policy in user space.
-6. In the 7.4 device tree, the hardware random number generator is disabled.
+5. **The screen wakes more slowly than on the stock kernel.** The stock kernel keeps the panel powered in sleep mode, and a wake only sends the command to leave sleep mode. Linux 7.4 removes the power of the panel at each screen off. Thus, at each wake, it must apply power, reset the panel and send the 62 setup packets again. On 2026-12-21, the time from the Power button to the backlight was approximately 0.68 s. It was approximately 2 s before patches 0065 and 0066:
+   - The DPU sent pixels while the panel got its setup packets, so the DSI host sent only 1 packet in each frame. Patch 0065 starts the DPU after the panel setup.
+   - Patch 0066 removes the sleep command from the stock setup table, the wait of 200 ms after it, and the short waits after each packet. It also changes the wait after the wake command from 120 ms to 5 ms. discsys keeps the backlight off for a minimum of 120 ms after the panel comes on.
+
+   The panel driver still needs 0.52 s. Of this time, 220 ms are fixed waits around the reset of the panel. Then discsys waits 120 ms and for the first frame of the UI before it turns on the backlight. The next step is a wake without a power cycle, as on the stock kernel. One test of that wake was done before the fix of the PWM driver (patch 0063): the backlight pulsed in sleep mode, and a wake took approximately 10 s and 2 presses of the Power button. Do this test again.
+6. Not done: long playback tests, skip stress tests, and a suspend policy in user space.
+7. In the 7.4 device tree, the hardware random number generator is disabled.
 
 ## Build and work on it
 

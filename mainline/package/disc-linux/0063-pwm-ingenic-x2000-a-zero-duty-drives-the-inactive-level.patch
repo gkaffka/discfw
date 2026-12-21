@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Mon, 21 Dec 2026 19:50:02 +0100
+Subject: [PATCH] pwm: ingenic-x2000: a zero duty drives the inactive level
+
+pwm_bl keeps a PWM without an enable GPIO or regulator enabled at duty 0
+to turn the backlight off. A high count of 0 holds the output at its
+initial (active) level, so the backlight stayed fully on. Stop the
+channel at its finish level, the inactive one, for a zero duty and for
+a duty that rounds to a high count of 0, as the stock kernel's
+backlight does with pwm_disable().
+---
+ drivers/pwm/pwm-ingenic-x2000.c | 17 +++++++++++------
+ 1 file changed, 11 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/pwm/pwm-ingenic-x2000.c b/drivers/pwm/pwm-ingenic-x2000.c
+index af54ebd4e..119c88820 100644
+--- a/drivers/pwm/pwm-ingenic-x2000.c
++++ b/drivers/pwm/pwm-ingenic-x2000.c
+@@ -60,10 +60,10 @@ static int x2000_pwm_apply(struct pwm_chip *chip, struct pwm_device *pwm, const
+ 	u64 rate, period, high;
+ 	u32 busy;
+ 
+-	if (!state->enabled) {
+-		writel(BIT(ch), p->base + PWM_ENC);
+-		return 0;
+-	}
++	x2000_pwm_update(p, PWM_INITR, BIT(ch) | BIT(ch + 16),
++			 state->polarity == PWM_POLARITY_NORMAL ? BIT(ch) : BIT(ch + 16));
++	if (!state->enabled || !state->duty_cycle)
++		goto stop;
+ 
+ 	rate = clk_get_rate(p->clk);
+ 	for (prescale = 0; prescale <= PWM_PRESCALE_MAX; prescale++) {
+@@ -75,10 +75,11 @@ static int x2000_pwm_apply(struct pwm_chip *chip, struct pwm_device *pwm, const
+ 		return -EINVAL;
+ 	high = mul_u64_u64_div_u64(state->duty_cycle, rate >> prescale, NSEC_PER_SEC);
+ 	high = min(high, period);
++	/* a high count of 0 holds the output at its initial (active) level: stop at the finish level instead */
++	if (!high)
++		goto stop;
+ 
+ 	x2000_pwm_update(p, PWM_CCFG(ch), 0xf << (4 * (ch % 8)), prescale << (4 * (ch % 8)));
+-	x2000_pwm_update(p, PWM_INITR, BIT(ch) | BIT(ch + 16),
+-			 state->polarity == PWM_POLARITY_NORMAL ? BIT(ch) : BIT(ch + 16));
+ 	writel(high << 16 | (period - high), p->base + PWM_WCFG(ch));
+ 	x2000_pwm_update(p, PWM_DCR0, BIT(ch), 0);
+ 	x2000_pwm_update(p, PWM_OEN, BIT(ch), BIT(ch));
+@@ -89,6 +90,10 @@ static int x2000_pwm_apply(struct pwm_chip *chip, struct pwm_device *pwm, const
+ 		writel(BIT(ch), p->base + PWM_ENS);
+ 	}
+ 	return 0;
++
++stop:
++	writel(BIT(ch), p->base + PWM_ENC);
++	return 0;
+ }
+ 
+ static const struct pwm_ops x2000_pwm_ops = {

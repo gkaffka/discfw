@@ -15,6 +15,7 @@ start)
 	echo 0 > /proc/sys/kernel/sched_util_clamp_min_rt_default
 	$R /run/usbpower.respawn /usr/lib/discfw/kernel/usbpower > /dev/null 2>&1 &
 	(sleep 30; good) > /dev/null 2>&1 &
+	[ -e /usr/data/discfw/boot/bootlog ] && /usr/lib/discfw/kernel/bootlog > /dev/null 2>&1 &
 	;;
 stop)
 	good

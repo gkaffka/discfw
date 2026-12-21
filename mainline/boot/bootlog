@@ -1,0 +1,47 @@
+#!/bin/sh
+# Started by S15mainline while /usr/data/discfw/boot/bootlog exists: every 5 s for 3 min, the state of the UI's,
+# discsys', discd's and MPD's threads and of every blocked or running task, into /usr/data/discfw/bootlog/N.log.
+D=/usr/data/discfw/bootlog
+mkdir -p $D
+read -r n 2> /dev/null < $D/last
+n=$((${n:-0} + 1))
+echo $n > $D/last
+rm -f $D/$((n - 4)).log
+L=$D/$n.log
+mount -t debugfs debugfs /sys/kernel/debug 2> /dev/null
+
+thread() {
+	read -r s 2> /dev/null < $1/stat || return
+	echo "## ${1#/proc/} $s"
+	echo "wchan $(cat $1/wchan) syscall $(cat $1/syscall)"
+	grep -E "^(nr_switches|nr_voluntary_switches|se.exec_start|se.sum_exec_runtime) " $1/sched
+	cat $1/stack
+}
+
+sample() {
+	echo "=== $1 up $(cat /proc/uptime) load $(cat /proc/loadavg) REG08 $(i2cget -y 2 0x1a 0x08) bl $(cat /sys/class/backlight/*/brightness) $(cat /sys/class/backlight/*/bl_power)"
+	grep ^cpu /proc/stat
+	cat /proc/interrupts /proc/softirqs
+	for p in /proc/[0-9]*; do
+		[ $p = /proc/$$ ] && continue
+		read -r c 2> /dev/null < $p/comm || continue
+		case "$c" in
+		discui | discsys | discd | mpd) for t in $p/task/*; do thread $t; done ;;
+		*)
+			read -r s 2> /dev/null < $p/stat || continue
+			s=${s##*) }
+			case "${s%% *}" in D | R) thread $p ;; esac
+			;;
+		esac
+	done
+	[ $(($1 % 6)) -eq 0 ] && cat /proc/timer_list /sys/kernel/debug/sched/debug
+	case $1 in 0 | 35) dmesg ;; esac
+}
+
+i=0
+while [ $i -lt 36 ]; do
+	sample $i >> $L 2>&1
+	sync
+	sleep 5
+	i=$((i + 1))
+done

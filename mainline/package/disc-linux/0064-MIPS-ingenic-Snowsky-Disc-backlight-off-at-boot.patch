@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Mon, 21 Dec 2026 19:33:30 +0100
+Subject: [PATCH] MIPS: ingenic: Snowsky Disc: backlight off at boot
+
+The backlight kept the stock kernel's level while the panel driver reset
+the panel, so the screen stayed black and lit until user space drew.
+Start at level 0: user space lights it once the UI has drawn.
+---
+ arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts b/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts
+index 8cdb431e1..31a90f200 100644
+--- a/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts
++++ b/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts
+@@ -94,7 +94,7 @@ backlight: backlight {
+ 		pwms = <&pwm 1 1000000 0>;
+ 		brightness-levels = <0 40>;
+ 		num-interpolated-steps = <40>;
+-		default-brightness-level = <30>;
++		default-brightness-level = <0>;
+ 	};
+ 
+ 	/* the crystals of the two DACs */

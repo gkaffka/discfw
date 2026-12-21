@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Mon, 21 Dec 2026 20:22:44 +0100
+Subject: [PATCH] drm/ingenic: x2000-dpu: set the panel up before the scan-out
+
+The default commit tail enables the CRTC before the bridges' pre_enable,
+so the DPU already streams pixels while the ST77916 gets its setup
+packets. The DSI host then sends one setup packet per frame: the 62
+packets take ~1.05 s of every screen wake. Enable the bridges first, as
+tidss does, then the scan-out, then the bridges' enable (video mode).
+---
+ drivers/gpu/drm/ingenic/ingenic-x2000-dpu.c | 22 ++++++++++++++++++++++
+ 1 file changed, 22 insertions(+)
+
+--- a/drivers/gpu/drm/ingenic/ingenic-x2000-dpu.c
++++ b/drivers/gpu/drm/ingenic/ingenic-x2000-dpu.c
+@@ -273,6 +273,27 @@
+ 	.atomic_commit	= drm_atomic_helper_commit,
+ };
+ 
++/* the DSI host sends the panel's setup packets only between frames: set the panel up before the scan-out starts */
++static void dpu_commit_tail(struct drm_atomic_commit *state)
++{
++	struct drm_device *drm = state->dev;
++
++	drm_atomic_helper_commit_modeset_disables(drm, state);
++	drm_atomic_helper_commit_planes(drm, state, 0);
++	drm_atomic_helper_commit_encoder_bridge_pre_enable(drm, state);
++	drm_atomic_helper_commit_crtc_enable(drm, state);
++	drm_atomic_helper_commit_encoder_bridge_enable(drm, state);
++	drm_atomic_helper_commit_writebacks(drm, state);
++	drm_atomic_helper_fake_vblank(state);
++	drm_atomic_helper_commit_hw_done(state);
++	drm_atomic_helper_wait_for_vblanks(drm, state);
++	drm_atomic_helper_cleanup_planes(drm, state);
++}
++
++static const struct drm_mode_config_helper_funcs dpu_mode_config_helpers = {
++	.atomic_commit_tail = dpu_commit_tail,
++};
++
+ static const u32 dpu_formats[] = { DRM_FORMAT_XRGB8888, DRM_FORMAT_RGB565 };
+ 
+ DEFINE_DRM_GEM_DMA_FOPS(dpu_fops);
+@@ -336,6 +357,7 @@
+ 	drm->mode_config.max_width = 2048;
+ 	drm->mode_config.max_height = 2048;
+ 	drm->mode_config.funcs = &dpu_mode_config_funcs;
++	drm->mode_config.helper_private = &dpu_mode_config_helpers;
+ 
+ 	ret = drm_simple_display_pipe_init(drm, &dpu->pipe, &dpu_pipe_funcs, dpu_formats,
+ 					   ARRAY_SIZE(dpu_formats), NULL, NULL);
