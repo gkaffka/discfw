@@ -113,6 +113,7 @@ static void check(const char *reason)
 		return;
 	card_id(cid, sizeof(cid));
 	h = cid[0] ? (int)cid_hash(cid) : 0;
+	positions_on_card(h);
 	if (!usb && !strcmp(policy, "card") && h && state_get_int("card.cid", -1) == h && !library_empty())
 		return;
 	if (library_update(usb ? "after USB storage" : reason))

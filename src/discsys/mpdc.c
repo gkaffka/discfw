@@ -144,8 +144,20 @@ void mpdc_refresh(bool player)
 		power_on_play_state();
 		bt_play_state();
 	}
-	if (player)
+	if (player) {
+		struct mpd_song *song = mpd_run_current_song(c);
+
 		bt_position(elapsed);
+		if (song) {
+			positions_observe(c, mpd_song_get_uri(song), elapsed / 1000,
+					  (int)(mpd_song_get_duration_ms(song) / 1000), sys.play);
+			mpd_song_free(song);
+		} else if (mpd_connection_get_error(c) != MPD_ERROR_SUCCESS) {
+			mpdc_report("current_song");
+		} else {
+			positions_observe(c, NULL, 0, 0, sys.play);
+		}
+	}
 }
 
 void mpdc_apply_order(void)
@@ -286,7 +298,30 @@ static void schedule_retry(void)
 		retry_src = g_timeout_add(1000, try_connect, NULL);
 }
 
+#define HEARTBEAT_S 600
+
+static gboolean on_heartbeat(gpointer data)
+{
+	struct mpd_connection *c;
+	struct mpd_status *st;
+	int elapsed;
+
+	(void)data;
+	if (sys.play != PS_PLAY)
+		return G_SOURCE_CONTINUE;
+	if (!(c = mpdc()) || !(st = mpd_run_status(c))) {
+		mpdc_report("status");
+		return G_SOURCE_CONTINUE;
+	}
+	elapsed = mpd_status_get_elapsed_ms(st);
+	mpd_status_free(st);
+	if (elapsed > 0)
+		positions_save_current(elapsed / 1000);
+	return G_SOURCE_CONTINUE;
+}
+
 void mpdc_init(void)
 {
 	try_connect(NULL);
+	g_timeout_add_seconds(HEARTBEAT_S, on_heartbeat, NULL);
 }

@@ -34,6 +34,7 @@ void cfg_flush(void)
 		save_now(NULL);
 	}
 	state_flush();
+	positions_flush();
 	eq_flush();
 }
 

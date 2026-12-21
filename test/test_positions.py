@@ -1,0 +1,134 @@
+import os
+import time
+
+import pytest
+
+from harness.media import tone
+from harness.stack import Stack, build_database
+from harness.util import until
+
+pytestmark = pytest.mark.sys
+
+# Lowercase "audiobooks" on purpose: detection must be case-insensitive.
+BOOK = "audiobooks/Test Book/01 Chapter.flac"
+PODCAST = "Podcasts/Some Show/01 Episode.flac"
+MUSIC = "Some Band/Some Album/01 Song.flac"
+
+
+def elapsed(s):
+    return float(s.get("elapsed", 0) or 0)
+
+
+@pytest.fixture(scope="module")
+def pos_media(tmp_path_factory):
+    root = str(tmp_path_factory.mktemp("pos-media"))
+    tone(
+        os.path.join(root, BOOK),
+        seconds=40,
+        tags={"title": "Chapter", "artist": "Author", "album": "Test Book"},
+    )
+    tone(
+        os.path.join(root, PODCAST),
+        seconds=40,
+        tags={"title": "Episode", "artist": "Host", "album": "Some Show"},
+    )
+    tone(
+        os.path.join(root, MUSIC),
+        seconds=40,
+        tags={"title": "Song", "artist": "Some Band", "album": "Some Album"},
+    )
+    cache = str(tmp_path_factory.mktemp("pos-cache"))
+    return root, build_database(root, cache)
+
+
+@pytest.fixture
+def pos_stack(pos_media, artifacts):
+    music, db = pos_media
+    stack = Stack(music, db, artifacts, discui=False).start()
+    yield stack
+    errors = stack.health()
+    errors += [e for e in stack.stop() if e not in errors]
+    assert not errors, "\n".join(errors)
+
+
+def play(mpd, path):
+    mpd.cmd("clear")
+    mpd.cmd(f'add "{path}"')
+    mpd.cmd("play 0")
+    return mpd.wait(lambda s: s["state"] == "play", what="playing")
+
+
+def positions_text(stack):
+    path = os.path.join(stack.data, "positions")
+    if not os.path.exists(path):
+        return ""
+    with open(path) as f:
+        return f.read()
+
+
+def saved_pos(stack, uri):
+    for line in positions_text(stack).splitlines():
+        parts = line.split("\t")
+        if len(parts) == 3 and parts[2] == uri:
+            return int(parts[0])
+    return 0
+
+
+def test_audiobook_position_restored_after_switch(pos_stack):
+    mpd = pos_stack.mpd
+    play(mpd, BOOK)
+    mpd.cmd("seekcur 12")
+    mpd.wait(lambda s: elapsed(s) >= 11, what="book at ~12s")
+    mpd.cmd("pause 1")
+    mpd.wait(lambda s: s["state"] == "pause", what="paused")
+    until(lambda: saved_pos(pos_stack, BOOK) >= 11, "book position saved", timeout=20)
+
+    play(mpd, MUSIC)
+    play(mpd, BOOK)
+    s = mpd.wait(lambda s: elapsed(s) >= 10, timeout=10, what="book position restored")
+    assert elapsed(s) <= 20
+
+
+def test_music_position_not_restored(pos_stack):
+    mpd = pos_stack.mpd
+    play(mpd, MUSIC)
+    mpd.cmd("seekcur 8")
+    mpd.wait(lambda s: elapsed(s) >= 7, what="music at ~8s")
+    mpd.cmd("pause 1")
+    mpd.wait(lambda s: s["state"] == "pause", what="paused")
+
+    play(mpd, BOOK)
+    play(mpd, MUSIC)
+    time.sleep(1.5)
+    assert elapsed(mpd.status()) < 5
+
+
+def test_positions_file_capped(pos_media, artifacts):
+    music, db = pos_media
+    seed = ["#v1 card=0"] + [
+        f"100\t{i}\taudiobooks/Old Book/chapter-{i:03d}.flac" for i in range(600)
+    ]
+    stack = Stack(
+        music,
+        db,
+        artifacts,
+        discui=False,
+        files={"data/positions": "\n".join(seed) + "\n"},
+    ).start()
+    try:
+        mpd = stack.mpd
+        play(mpd, BOOK)
+        mpd.cmd("seekcur 12")
+        mpd.wait(lambda s: elapsed(s) >= 11, what="book at ~12s")
+        mpd.cmd("pause 1")
+        until(lambda: saved_pos(stack, BOOK) >= 11, "positions flushed", timeout=25)
+        text = positions_text(stack)
+        lines = [ln for ln in text.splitlines() if ln and not ln.startswith("#")]
+        assert len(lines) <= 512
+        assert "chapter-599" in text
+        assert "chapter-000" not in text
+        assert saved_pos(stack, BOOK) >= 11
+    finally:
+        errors = stack.health()
+        errors += [e for e in stack.stop() if e not in errors]
+        assert not errors, "\n".join(errors)

@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+struct mpd_connection;
+
 enum play_state { PS_UNKNOWN, PS_STOP, PS_PLAY, PS_PAUSE };
 enum screen_state { SCR_ON, SCR_DIM, SCR_OFF };
 enum output { OUT_DAC, OUT_BT, OUT_USB };
@@ -99,6 +101,17 @@ void state_set_str(const char *key, const char *val);
 void state_del(const char *key);
 void state_rewrite(const char *prefix, const char *old, const char *val);
 void state_flush(void);
+
+enum content_kind { CK_MUSIC, CK_BOOK, CK_PODCAST };
+enum content_kind content_kind_of(const char *uri);
+void positions_init(void);
+void positions_observe(struct mpd_connection *c, const char *uri, int pos_s, int dur_s, enum play_state st);
+void positions_save_current(int pos_s);
+int positions_get(const char *uri);
+void positions_save(const char *uri, int pos_s, int dur_s);
+void positions_del(const char *uri);
+void positions_flush(void);
+void positions_on_card(int cid_hash);
 
 void mpdc_init(void);
 struct mpd_connection *mpdc(void);
