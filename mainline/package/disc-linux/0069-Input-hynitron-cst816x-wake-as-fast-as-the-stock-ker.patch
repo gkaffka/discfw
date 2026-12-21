@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Mon, 21 Dec 2026 21:24:48 +0100
+Subject: [PATCH] Input: hynitron-cst816x: wake as fast as the stock kernel
+
+The open resets the sleeping controller with the probe's 50 + 100 ms, and
+the screen wake waits for it. The stock kernel wakes it with a 10 ms
+pulse and 50 ms after it: do the same.
+---
+--- a/drivers/input/touchscreen/hynitron-cst816x.c
++++ b/drivers/input/touchscreen/hynitron-cst816x.c
+@@ -131,20 +131,27 @@
+ 	return true;
+ }
+ 
+-static void cst816x_reset(struct cst816x_priv *priv);
+-
+ /* asleep, the chip answers nothing; a reset pulse wakes it */
+ static void cst816x_sleep(struct cst816x_priv *priv)
+ {
+ 	i2c_smbus_write_byte_data(priv->client, CST816X_SLEEP_REG, CST816X_SLEEP);
+ }
+ 
++/* the stock kernel's timing: the screen wake waits for it */
++static void cst816x_wake(struct cst816x_priv *priv)
++{
++	gpiod_set_value_cansleep(priv->reset, 1);
++	usleep_range(10000, 11000);
++	gpiod_set_value_cansleep(priv->reset, 0);
++	msleep(50);
++}
++
+ static int cst816x_open(struct input_dev *input)
+ {
+ 	struct cst816x_priv *priv = input_get_drvdata(input);
+ 
+ 	if (priv->reset)
+-		cst816x_reset(priv);
++		cst816x_wake(priv);
+ 	enable_irq(priv->client->irq);
+ 	return 0;
+ }

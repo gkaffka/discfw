@@ -1,0 +1,66 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Mon, 21 Dec 2026 21:19:36 +0100
+Subject: [PATCH] drm/bridge: dw-mipi-dsi: optionally keep the host powered
+
+The ST77916 of the Snowsky Disc sleeps with its power on. When the host
+goes down, its PHY stops driving the lanes that the sleeping panel still
+listens to. The stock kernel leaves the host and the PHY running while
+the screen is off. Add keep_powered for that and set it for the X2000:
+only the first pre_enable sets the host up, which also saves its wait of
+two frames at each wake. The enable still resets the host into video
+mode, so it starts each wake in step with the DPU.
+---
+--- a/drivers/gpu/drm/bridge/synopsys/dw-mipi-dsi.c
++++ b/drivers/gpu/drm/bridge/synopsys/dw-mipi-dsi.c
+@@ -254,6 +254,7 @@
+ 	u32 lanes;
+ 	u32 format;
+ 	unsigned long mode_flags;
++	bool powered;
+ 
+ #ifdef CONFIG_DEBUG_FS
+ 	struct dentry *debugfs;
+@@ -943,6 +944,9 @@
+ 	struct dw_mipi_dsi *dsi = bridge_to_dsi(bridge);
+ 	const struct dw_mipi_dsi_phy_ops *phy_ops = dsi->plat_data->phy_ops;
+ 
++	if (dsi->plat_data->keep_powered)
++		return;
++
+ 	/*
+ 	 * Switch to command mode before panel-bridge post_disable &
+ 	 * panel unprepare.
+@@ -1030,6 +1034,10 @@
+ {
+ 	struct dw_mipi_dsi *dsi = bridge_to_dsi(bridge);
+ 
++	if (dsi->powered)
++		return;
++	dsi->powered = dsi->plat_data->keep_powered;
++
+ 	/* Power up the dsi ctl into a command mode */
+ 	dw_mipi_dsi_mode_set(dsi, &dsi->mode);
+ 	if (dsi->slave)
+--- a/drivers/gpu/drm/ingenic/ingenic-dw-mipi-dsi.c
++++ b/drivers/gpu/drm/ingenic/ingenic-dw-mipi-dsi.c
+@@ -113,6 +113,8 @@
+ 		return PTR_ERR(d->phy);
+ 
+ 	d->pdata.max_data_lanes = 2;
++	/* the panel sleeps with its power on and must not see undriven lanes, as with the vendor kernel */
++	d->pdata.keep_powered = true;
+ 	d->pdata.phy_ops = &ingenic_dsi_phy_ops;
+ 	d->pdata.priv_data = d;
+ 	d->dmd = dw_mipi_dsi_probe(pdev, &d->pdata);
+--- a/include/drm/bridge/dw_mipi_dsi.h
++++ b/include/drm/bridge/dw_mipi_dsi.h
+@@ -53,6 +53,8 @@
+ struct dw_mipi_dsi_plat_data {
+ 	void __iomem *base;
+ 	unsigned int max_data_lanes;
++	/* leave the host and the PHY running while the display is off */
++	bool keep_powered;
+ 
+ 	enum drm_mode_status (*mode_valid)(void *priv_data,
+ 					   const struct drm_display_mode *mode,

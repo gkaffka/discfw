@@ -31,7 +31,7 @@ An image without these files boots only the stock kernel. To go back to the stoc
 
 ## How it works
 
-- **Kernel:** kernel.org v7.4 with 66 patches in `mainline/package/disc-linux/`. The platform code comes from [datel-os/k1-linux](https://github.com/datel-os/k1-linux), a kernel for the Creality K1, which also has an X2000. The build stops if the kernel configuration lacks an option that the shared user space needs (`DEVMEM`, `COMPAT_32BIT_TIME`, `SQUASHFS_LZO`, `MIPS_O32_FP64_SUPPORT`, `MTD_BLOCK_BBT_RO`).
+- **Kernel:** kernel.org v7.4 with 69 patches in `mainline/package/disc-linux/`. The platform code comes from [datel-os/k1-linux](https://github.com/datel-os/k1-linux), a kernel for the Creality K1, which also has an X2000. The build stops if the kernel configuration lacks an option that the shared user space needs (`DEVMEM`, `COMPAT_32BIT_TIME`, `SQUASHFS_LZO`, `MIPS_O32_FP64_SUPPORT`, `MTD_BLOCK_BBT_RO`).
 - **NAND:** a mainline SFC driver from the HiBy R1 (X1600) work, with support for the XT26G02C. Each partition gave the same bytes as on the stock kernel. The user data (UBIFS on UBI) mounted read-write. `mtdblock_bbt_ro` gives the bad-block-skipping block devices of the stock kernel, so `/fiio` (mtd4), `discflash` and `disc-verify` work on both kernels.
 - **Audio:** a new `x2000-as` ASoC driver (AS-DMA → BAIC3) with fractional I2S clocks, and the mainline `cs43130` driver in dual-mono mode. The rates from 32 kHz to 384 kHz played correctly. discd sets the volume and the filter through the ALSA controls of the 2 chips; the codec driver powers them down 5 s after a stream.
 - **Display and input:** new drivers for the X2000 DPU, the MIPI DSI glue, the ST77916 panel and the PWM backlight. Touch uses `cst816x`, and the buttons use `gpio-keys` (no hardware gestures: discsys times presses itself).
@@ -100,11 +100,28 @@ When Linux 7.4 does not need the 2 files, it does not use mtd4. These parts are 
    - The Power button in the rescue shell.
    - Rescue only after a watchdog reset.
 4. The stock kernel still runs first and sets up the charger, the fuel gauge and the USB-C chip. To remove the stock kernel from the chain, 7.4 must have support for the battery profile of the fuel gauge and for the USB-C chip. Also, 7.4 must be written to mtd1. The writer of the flasher app can be the base for that write. Mask-ROM mode is still available to go back.
-5. **The screen wakes more slowly than on the stock kernel.** The stock kernel keeps the panel powered in sleep mode, and a wake only sends the command to leave sleep mode. Linux 7.4 removes the power of the panel at each screen off. Thus, at each wake, it must apply power, reset the panel and send the 62 setup packets again. On 2026-12-21, the time from the Power button to the backlight was approximately 0.68 s. It was approximately 2 s before patches 0065 and 0066:
-   - The DPU sent pixels while the panel got its setup packets, so the DSI host sent only 1 packet in each frame. Patch 0065 starts the DPU after the panel setup.
-   - Patch 0066 removes the sleep command from the stock setup table, the wait of 200 ms after it, and the short waits after each packet. It also changes the wait after the wake command from 120 ms to 5 ms. discsys keeps the backlight off for a minimum of 120 ms after the panel comes on.
+5. **The fast wake of the screen increases the battery current.** The time from the Power button to the backlight is now approximately 0.3 s. It was approximately 2 s before patches 0065 to 0069. The panel now keeps its power while the screen is off, as on the stock kernel.
 
-   The panel driver still needs 0.52 s. Of this time, 220 ms are fixed waits around the reset of the panel. Then discsys waits 120 ms and for the first frame of the UI before it turns on the backlight. The next step is a wake without a power cycle, as on the stock kernel. One test of that wake was done before the fix of the PWM driver (patch 0063): the backlight pulsed in sleep mode, and a wake took approximately 10 s and 2 presses of the Power button. Do this test again.
+   These are the median battery currents from 2026-12-21. The screen and Wi-Fi were off, and there was no playback:
+
+   | Panel | DSI host and PHY | Battery current |
+   |---|---|---|
+   | in sleep mode, power on | on (patches 0067 and 0068) | 57 mA |
+   | in sleep mode, power on | off | 55 mA |
+   | power off | off (before patch 0067) | 49 mA |
+
+   Thus, the fast wake uses approximately 8 mA more while the screen is off. The cause of the 6 mA of the panel in sleep mode is not known.
+
+   A possible solution is not done: remove the power of the panel and stop the DSI host after 2 minutes with the screen off. Then a wake in the first 2 minutes is fast. A subsequent wake must do the full panel setup again, and we estimate approximately 0.6 s for it.
+
+   These patches made the wake faster:
+   - 0065: the DPU starts after the panel setup. Before, the DPU sent pixels during the setup, and the DSI host sent only 1 setup packet in each frame.
+   - 0066: the panel setup has shorter waits.
+   - 0067: the DSI host and its PHY stay on while the screen is off.
+   - 0068: the panel keeps its power and its registers. The panel driver sends the sleep command while the DPU sends frames. At a wake, the DPU starts first, and then the driver sends the wake command 3 times.
+   - 0069: the touch driver wakes its chip in 60 ms, as the stock kernel does. Before, it used 150 ms, and discsys waited for it.
+
+   Do not change the sequence of patches 0067 and 0068. An earlier version sent the sleep command after the DPU stopped, and it turned off the DSI host. The panel then pulsed in sleep mode, and a wake took approximately 10 s.
 6. Not done: long playback tests, skip stress tests, and a suspend policy in user space.
 7. In the 7.4 device tree, the hardware random number generator is disabled.
 
