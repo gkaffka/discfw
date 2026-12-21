@@ -189,6 +189,7 @@ void screen_set(enum screen_state s, bool lock);
 void screen_toggle(void);
 void screen_unlock(void);
 void screen_activity(void);
+void screen_hold(bool on);
 void screen_ui_drawn(void);
 void screen_ui_started(void);
 void screen_reschedule(void);

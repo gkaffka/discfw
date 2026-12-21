@@ -18,6 +18,7 @@ This page shows how to use the UI, the buttons, the settings, the network, Bluet
   - Tap the cover to show it full screen.
   - If the song has [lyrics](#lyrics), swipe left or tap the dots to show them. The view opens on the page that you saw last.
   - Synced lyrics scroll with playback. Drag them to read ahead. The automatic scroll starts again after 4 s.
+  - While lyrics show and a song plays, the screen stays on. `ui.lyrics_awake` turns this off; then the screen dims and turns off as usual. The power button still turns the screen off.
   - Hold a line to seek to it.
   - To close the view, tap or swipe back.
   - "Lyrics" in the ≡ menu opens the lyrics page directly. "Song info" shows the source of the lyrics.
