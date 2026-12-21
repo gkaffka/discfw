@@ -56,7 +56,7 @@ Primary features:
 
 You must have:
 
-- **A player with the stock firmware V2.57.** If the player has an older version, first update it with the usual FiiO update.
+- **A player with the stock firmware V2.57 or V2.73.** If the player has an older version, first update it with the usual FiiO update.
 - A PC with Linux (x86_64 or aarch64), macOS 12 or later (Apple silicon or Intel), or Windows 10 or later (x86_64).
 - A USB-C data cable.
 
@@ -140,7 +140,7 @@ To use an image file, use `discfw-flasher update discfw-VERSION.squashfs`. The p
 2. Choose **Restore stock firmware**. You can also use a terminal: `discfw-flasher restore-stock`.
 3. Do steps 5–8 of [Install](#install).
 
-The flasher downloads FiiO's update file from `fiio-firmware.fiio.net`. Then it writes FiiO's original root file system. Your stock settings stay. The discfw folder `/usr/data/discfw` also stays, and the stock firmware ignores it.
+The flasher finds the stock version of the player's kernel (V2.57 or V2.73) and downloads FiiO's update file for that version from `fiio-firmware.fiio.net`. Then it writes FiiO's original root file system. Your stock settings stay. The discfw folder `/usr/data/discfw` also stays, and the stock firmware ignores it.
 
 ## Status
 
@@ -240,7 +240,7 @@ The kernel and the modules are GPL, but their source code is not available from 
 | Root file system | FiiO stock, with a small patch | its own, built from source code with Buildroot |
 | Player engine | FiiO's stock `mq_player` | MPD |
 | UI | new UI (replaces `mq_ui`) | new UI (`discui`) |
-| Writes | only `mtd2`, with the V2.57 check | the same, with its own writer (flasher app) |
+| Writes | only `mtd2`, with the V2.57 check | only `mtd2`, with a V2.57 or V2.73 check, with its own writer (flasher app) |
 | Notable features | its own library database, AirPlay receiver, Cast and AirPlay sender, Last.fm, themes, signed app updates | MPD library, SSH and SFTP, MPD over the network, root shell, charge limit |
 | Installer | GUI and CLI for Linux, macOS, Windows | the same (flasher app) |
 
