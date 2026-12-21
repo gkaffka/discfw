@@ -52,8 +52,11 @@ For the partitions (`mtd0`…`mtd7`) and the parts that discfw writes, refer to 
 ## Boot chain
 
 1. **Mask ROM** in the SoC. If you hold Volume Down at power-on and USB is connected, the mask ROM waits for a USB boot (`a108:eaef`). It does not check a signature.
-2. **FiiO's boot loader** in mtd0. It reads the update state in mtd5. It loads the kernel from mtd1, or the recovery kernel from mtd3, to `0x80F00000`. It does not check a checksum or a signature. **Open:** it is not known if a full U-Boot stage runs, or if the SPL starts the kernel directly.
-3. **Kernel** with a built-in device tree and this command line: `console=ttyS3,115200n8 quiet mem=128M@0x0 init=/linuxrc flashtype=nand root=/dev/mtdblock_bbt_ro2 rootfstype=squashfs ro`
+2. **FiiO's boot loader** in mtd0: a U-Boot 2013.07 SPL, with no full U-Boot stage after it. The SPL starts the kernel directly.
+   - It reads the update state at the start of mtd5. `ota:kernel2` selects the recovery kernel in mtd3, anything else the kernel in mtd1.
+   - It loads a legacy uImage to the address in its header (`0x80F00000` for the stock kernel) and starts it at the header's entry point. It reads the size from the header and skips bad blocks, with the same rule as the stock kernel. It does not check a checksum or a signature, and it does not stop at the end of the partition.
+   - It stops the watchdog and has no fallback: if the kernel hangs, the next boot starts the same kernel.
+3. **Kernel** with a built-in device tree and this command line: `console=ttyS3,115200n8 quiet mem=128M@0x0 init=/linuxrc flashtype=nand root=/dev/mtdblock_bbt_ro2 rootfstype=squashfs ro reset_value=x`
 4. **`/linuxrc`** from mtd2 (the discfw script), then BusyBox init.
 
 FiiO signs its update files (ECDSA P-256). Thus the normal updater does not install a custom image. FiiO encrypts the content of the update files with a fixed key (AES-256-CBC, PBKDF2, password `fo123`). The stock restore of the flasher app uses this key to decrypt the update files.
