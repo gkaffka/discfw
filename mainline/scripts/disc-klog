@@ -39,7 +39,13 @@ def main():
     print("sums    " + " ".join("%08x" % w for w in cr[4:12]))
     print("payload " + " ".join("%08x" % w for w in cr[16:24]))
     print("module  init on %08x, other cpu flag %08x" % (cr[1], cr[2]))
+    print("staging refused %d pages in their segment's range, %d of them before their use" % (cr[24], cr[25]))
     print("cpus    parked=%08x %08x mailbox=%08x %08x" % (cr[1016], cr[1017], cr[1020], cr[1021]))
+    if cr[0] == 0xD15CBAD0:
+        print("diff    %d pages, %d words differ from their source; source sum %08x" % (cr[32], cr[33], cr[34]))
+        for i in range(min(cr[32], 32)):
+            dst, src, off, got, want, bad = cr[36 + 6 * i:42 + 6 * i]
+            print("        dst %08x src %08x first at +%#05x got %08x want %08x, %d words" % (dst & 0x1fffffff, src & 0x1fffffff, off, got, want, bad))
     magic, pos, wraps, size = struct.unpack_from("<4I", ring)
     if magic == 0x4E4F4352 and size <= len(ring) - 16 and pos < size:
         buf = ring[16:16 + size]

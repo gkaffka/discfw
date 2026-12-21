@@ -1,26 +1,18 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Ondrej Zalesky <o.zalesky@gmail.com>
 Date: Wed, 25 Nov 2026 21:04:25 +0100
-Subject: [PATCH] pinctrl: ingenic: X2000 mmc0-4bit and clk32k groups
+Subject: [PATCH] pinctrl: ingenic: X2000 clk32k group
 
 Squashed from datel-os/k1-linux 839963f38 (6.18.63) and carried to v7.4.
+Its mmc0-4bit pin fix is upstream since v7.4.
 ---
- drivers/pinctrl/pinctrl-ingenic.c | 6 +++++-
- 1 file changed, 5 insertions(+), 1 deletion(-)
+ drivers/pinctrl/pinctrl-ingenic.c | 4 ++++
+ 1 file changed, 4 insertions(+)
 
 diff --git a/drivers/pinctrl/pinctrl-ingenic.c b/drivers/pinctrl/pinctrl-ingenic.c
-index f4ad9bda9..d25a05da9 100644
+index 37d2443f5..d25a05da9 100644
 --- a/drivers/pinctrl/pinctrl-ingenic.c
 +++ b/drivers/pinctrl/pinctrl-ingenic.c
-@@ -2886,7 +2886,7 @@ static int x2000_ssi1_ce_c_pins[] = { 0x49, };
- static int x2000_ssi1_ce_d_pins[] = { 0x76, };
- static int x2000_ssi1_ce_e_pins[] = { 0x95, };
- static int x2000_mmc0_1bit_pins[] = { 0x71, 0x72, 0x73, };
--static int x2000_mmc0_4bit_pins[] = { 0x74, 0x75, 0x75, };
-+static int x2000_mmc0_4bit_pins[] = { 0x74, 0x75, 0x76, };
- static int x2000_mmc0_8bit_pins[] = { 0x77, 0x78, 0x79, 0x7a, };
- static int x2000_mmc1_1bit_pins[] = { 0x68, 0x69, 0x6a, };
- static int x2000_mmc1_4bit_pins[] = { 0x6b, 0x6c, 0x6d, };
 @@ -3001,6 +3001,7 @@ static int x2000_mac1_rgmii_pins[] = {
  	0x33, 0x34, 0x36, 0x35, 0x37,
  };

@@ -3,6 +3,7 @@
  * and entered through KSEG1 with interrupts off. a0 = KSEG1 address of struct ctl (see discjump.c).
  */
 #define zero $0
+#define v0 $2
 #define a0 $4
 #define a1 $5
 #define a2 $6
@@ -157,6 +158,68 @@ copied:
 verified:
 	beqz	s5, 8f
 	nop
+
+	/* compare each copied page with its source through KSEG1: crumbs+0x80 bad pages, bad words, source sum;
+	   from +0x90 up to 32 records (dst, src, first bad offset, got, want, bad words) */
+	li	a0, 320
+	bal	wdt
+	nop
+	lw	s1, CTL_LIST(s0)
+	addiu	s2, s7, 0x90
+	li	s3, 0
+	li	s4, 0
+	li	s5, 32
+	li	v0, 0
+	lui	t5, 0x2000
+10:	lw	t0, 0(s1)
+	beqz	t0, 19f
+	lw	t1, 4(s1)
+	bnez	t1, 11f
+	nop
+	move	s1, t0
+	b	10b
+	nop
+11:	addu	t0, t0, t5
+	addu	t1, t1, t5
+	li	t2, 4096
+	li	t6, 0
+12:	lw	t3, 0(t0)
+	lw	t4, 0(t1)
+	addu	v0, v0, t3
+	beq	t3, t4, 14f
+	nop
+	bnez	t6, 13f
+	nop
+	li	a1, 4096
+	subu	a1, a1, t2
+	move	a2, t4
+	move	a3, t3
+13:	addiu	t6, t6, 1
+14:	addiu	t0, t0, 4
+	addiu	t2, t2, -4
+	bnez	t2, 12b
+	addiu	t1, t1, 4
+	beqz	t6, 15f
+	nop
+	addiu	s3, s3, 1
+	beqz	s5, 15f
+	addu	s4, s4, t6
+	lw	t0, 0(s1)
+	lw	t1, 4(s1)
+	sw	t1, 0(s2)
+	sw	t0, 4(s2)
+	sw	a1, 8(s2)
+	sw	a2, 12(s2)
+	sw	a3, 16(s2)
+	sw	t6, 20(s2)
+	addiu	s2, s2, 24
+	addiu	s5, s5, -1
+15:	b	10b
+	addiu	s1, s1, 8
+19:	sw	s3, 0x80(s7)
+	sw	s4, 0x84(s7)
+	sw	v0, 0x88(s7)
+
 	li	t0, 0xd15cbad0
 	sw	t0, 0(s7)
 	li	a0, 16

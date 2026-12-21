@@ -4,7 +4,7 @@
 #
 ################################################################################
 
-DISC_LINUX_VERSION = 7.4-rc7
+DISC_LINUX_VERSION = 7.4
 DISC_LINUX_SOURCE = linux-$(DISC_LINUX_VERSION).tar.gz
 DISC_LINUX_SITE = https://git.kernel.org/torvalds/t
 DISC_LINUX_LICENSE = GPL-2.0
@@ -12,8 +12,8 @@ DISC_LINUX_LICENSE_FILES = COPYING
 DISC_LINUX_DEPENDENCIES = disc-radio-firmware discjump host-bison host-flex host-libopenssl
 DISC_LINUX_TARGET = $(TARGET_DIR)/usr/lib/discfw/kernel
 
-# git.kernel.org compresses its snapshots on the fly: check the tar stream (= git archive of v7.4-rc7), not the .gz
-DISC_LINUX_TAR_SHA256 = 4598ed0bde486c2f13e051d55b7a16564a06a321547ad4988a101c6338cfc278
+# git.kernel.org compresses its snapshots on the fly: check the tar stream (= git archive of v7.4), not the .gz
+DISC_LINUX_TAR_SHA256 = 4161d838c96514d4624b47b110e30a3244ceb2b072d74bea8194decfd93a5f43
 
 DISC_LINUX_NEEDS = DEVMEM COMPAT_32BIT_TIME SQUASHFS_LZO MIPS_O32_FP64_SUPPORT MTD_BLOCK_BBT_RO
 

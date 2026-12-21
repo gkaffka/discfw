@@ -30,7 +30,7 @@ An image without these files boots only the stock kernel. To go back to the stoc
 
 ## How it works
 
-- **Kernel:** kernel.org v7.4-rc7 with 62 patches in `mainline/package/disc-linux/`. The platform code comes from [datel-os/k1-linux](https://github.com/datel-os/k1-linux), a kernel for the Creality K1, which also has an X2000. The build stops if the kernel configuration lacks an option that the shared user space needs (`DEVMEM`, `COMPAT_32BIT_TIME`, `SQUASHFS_LZO`, `MIPS_O32_FP64_SUPPORT`, `MTD_BLOCK_BBT_RO`).
+- **Kernel:** kernel.org v7.4 with 62 patches in `mainline/package/disc-linux/`. The platform code comes from [datel-os/k1-linux](https://github.com/datel-os/k1-linux), a kernel for the Creality K1, which also has an X2000. The build stops if the kernel configuration lacks an option that the shared user space needs (`DEVMEM`, `COMPAT_32BIT_TIME`, `SQUASHFS_LZO`, `MIPS_O32_FP64_SUPPORT`, `MTD_BLOCK_BBT_RO`).
 - **NAND:** a mainline SFC driver from the HiBy R1 (X1600) work, with support for the XT26G02C. Each partition gave the same bytes as on the stock kernel. The user data (UBIFS on UBI) mounted read-write. `mtdblock_bbt_ro` gives the bad-block-skipping block devices of the stock kernel, so `/fiio` (mtd4), `discflash` and `disc-verify` work on both kernels.
 - **Audio:** a new `x2000-as` ASoC driver (AS-DMA → BAIC3) with fractional I2S clocks, and the mainline `cs43130` driver in dual-mono mode. The rates from 32 kHz to 384 kHz played correctly. discd sets the volume and the filter through the ALSA controls of the 2 chips; the codec driver powers them down 5 s after a stream.
 - **Display and input:** new drivers for the X2000 DPU, the MIPI DSI glue, the ST77916 panel and the PWM backlight. Touch uses `cst816x`, and the buttons use `gpio-keys` (no hardware gestures: discsys times presses itself).
@@ -75,7 +75,7 @@ make MAINLINE=1
 make MAINLINE=1 flash-update
 ```
 
-The build goes to `output-mainline/`, so the 2 flavours do not share packages and both can exist at the same time. `scripts/docker-build` also builds this flavour when you set `MAINLINE=1`. Besides the inputs of the stock build, the build downloads the kernel.org v7.4-rc7 snapshot and the Cypress files of linux-firmware 20261124, and does a check of their SHA-256.
+The build goes to `output-mainline/`, so the 2 flavours do not share packages and both can exist at the same time. `scripts/docker-build` also builds this flavour when you set `MAINLINE=1`. Besides the inputs of the stock build, the build downloads the kernel.org v7.4 snapshot and the Cypress files of linux-firmware 20261124, and does a check of their SHA-256.
 
 Kernel development (in `mainline/scripts/`):
 

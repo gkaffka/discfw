@@ -43,6 +43,7 @@ static int (*pk)(const char *fmt, ...);
 static void *(*k_filp_open)(const char *name, int flags, unsigned short mode);
 static int (*k_kernel_read)(void *file, loff_t off, char *addr, unsigned long count);
 static int (*k_filp_close)(void *file, void *id);
+static loff_t (*k_vfs_llseek)(void *file, loff_t off, int whence);
 static unsigned long (*k_get_free_pages)(u32 gfp, u32 order);
 static void (*k_free_pages)(unsigned long addr, u32 order);
 static int (*k_smp_call_function)(void (*func)(void *), void *info, int wait);
@@ -52,6 +53,7 @@ static u32 avoid[MAXAVOID][2], navoid;
 static char conf[4096];
 static u32 *list_head, *list_cur, list_n;
 static u32 rejected;
+static u32 own_lo, own_hi, own_k, own_hits, own_early, all_hits, all_early;
 static int probe;
 
 #define MFC0(reg, sel) ({ u32 __v; __asm__ volatile("mfc0 %0, $" #reg ", " #sel : "=r"(__v)); __v; })
@@ -62,10 +64,11 @@ static int resolve(void)
 	k_filp_open = (void *)kallsyms_lookup_name("filp_open");
 	k_kernel_read = (void *)kallsyms_lookup_name("kernel_read");
 	k_filp_close = (void *)kallsyms_lookup_name("filp_close");
+	k_vfs_llseek = (void *)kallsyms_lookup_name("vfs_llseek");
 	k_get_free_pages = (void *)kallsyms_lookup_name("__get_free_pages");
 	k_free_pages = (void *)kallsyms_lookup_name("free_pages");
 	k_smp_call_function = (void *)kallsyms_lookup_name("smp_call_function");
-	return pk && k_filp_open && k_kernel_read && k_filp_close && k_get_free_pages && k_free_pages &&
+	return pk && k_filp_open && k_kernel_read && k_filp_close && k_vfs_llseek && k_get_free_pages && k_free_pages &&
 	       k_smp_call_function;
 }
 
@@ -81,18 +84,23 @@ static int overlaps(u32 a, u32 b)
 	for (i = 0; i < c.nseg; i++)
 		if (a < c.seg[i].dst + c.seg[i].len && b > c.seg[i].dst)
 			return 1;
-	return 0;
+	return a < own_hi && b > own_lo;
 }
 
 static u32 *page_alloc(void)
 {
 	for (;;) {
-		u32 p = k_get_free_pages(GFP, 0);
+		u32 p = k_get_free_pages(GFP, 0), a = PHYS(p);
 
 		if (!p)
 			return 0;
-		if (!overlaps(PHYS(p), PHYS(p) + 4096))
+		if (!overlaps(a, a + 4096))
 			return (u32 *)p;
+		if (a < own_hi && a + 4096 > own_lo) {
+			own_hits++;
+			if ((a - own_lo) >> 12 < own_k)
+				own_early++;
+		}
 		*(u32 *)p = rejected;
 		rejected = p;
 	}
@@ -164,6 +172,7 @@ static int load_seg(const char *path, u32 dst)
 {
 	struct seg *s = &c.seg[c.nseg];
 	void *f;
+	loff_t size;
 	u32 off = 0;
 	int err = 0;
 
@@ -172,13 +181,23 @@ static int load_seg(const char *path, u32 dst)
 	f = k_filp_open(path, 0, 0);
 	if (IS_ERR(f))
 		return (int)(long)f;
+	size = k_vfs_llseek(f, 0, 2);
+	if (size <= 0 || size > 0x10000000) {
+		k_filp_close(f, 0);
+		return -22;
+	}
+	own_lo = dst;
+	own_hi = dst + (((u32)size + 4095) & ~4095u);
+	own_hits = own_early = 0;
 	s->dst = dst;
 	s->len = 0;
 	s->sum = 0;
 	for (;;) {
-		u32 *p = page_alloc(), i;
+		u32 *p, i;
 		int n;
 
+		own_k = off >> 12;
+		p = page_alloc();
 		if (!p) {
 			err = -12;
 			break;
@@ -200,9 +219,13 @@ static int load_seg(const char *path, u32 dst)
 		off += 4096;
 	}
 	k_filp_close(f, 0);
+	own_lo = own_hi = 0;
+	all_hits += own_hits;
+	all_early += own_early;
 	if (!err)
 		c.nseg++;
-	pk("\0016discjump: %s -> %08x len %u sum %08x\n", path, dst, s->len, s->sum);
+	pk("\0016discjump: %s -> %08x len %u sum %08x, refused %u pages in its own range (%u before their use)\n", path,
+	   dst, s->len, s->sum, own_hits, own_early);
 	return err;
 }
 
@@ -398,6 +421,8 @@ static int init(void)
 		((volatile u32 *)KSEG1(CTL_AT))[i] = ((u32 *)&c)[i];
 	for (i = 0; i < 1024; i++)
 		cr[i] = 0;
+	cr[24] = all_hits;
+	cr[25] = all_early;
 	pk("\0016discjump: DPU %08x, jumping to %08x\n", dpu_stop(), c.entry);
 	wdt_arm(320);
 	k_smp_call_function(park, 0, 0);
