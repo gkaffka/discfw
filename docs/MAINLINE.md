@@ -30,7 +30,7 @@ An image without these files boots only the stock kernel. To go back to the stoc
 
 ## How it works
 
-- **Kernel:** kernel.org v7.4-rc7 with 59 patches in `mainline/package/disc-linux/`. The platform code comes from [datel-os/k1-linux](https://github.com/datel-os/k1-linux), a kernel for the Creality K1, which also has an X2000. The build stops if the kernel configuration lacks an option that the shared user space needs (`DEVMEM`, `COMPAT_32BIT_TIME`, `SQUASHFS_LZO`, `MIPS_O32_FP64_SUPPORT`, `MTD_BLOCK_BBT_RO`).
+- **Kernel:** kernel.org v7.4-rc7 with 62 patches in `mainline/package/disc-linux/`. The platform code comes from [datel-os/k1-linux](https://github.com/datel-os/k1-linux), a kernel for the Creality K1, which also has an X2000. The build stops if the kernel configuration lacks an option that the shared user space needs (`DEVMEM`, `COMPAT_32BIT_TIME`, `SQUASHFS_LZO`, `MIPS_O32_FP64_SUPPORT`, `MTD_BLOCK_BBT_RO`).
 - **NAND:** a mainline SFC driver from the HiBy R1 (X1600) work, with support for the XT26G02C. Each partition gave the same bytes as on the stock kernel. The user data (UBIFS on UBI) mounted read-write. `mtdblock_bbt_ro` gives the bad-block-skipping block devices of the stock kernel, so `/fiio` (mtd4), `discflash` and `disc-verify` work on both kernels.
 - **Audio:** a new `x2000-as` ASoC driver (AS-DMA → BAIC3) with fractional I2S clocks, and the mainline `cs43130` driver in dual-mono mode. The rates from 32 kHz to 384 kHz played correctly. discd sets the volume and the filter through the ALSA controls of the 2 chips; the codec driver powers them down 5 s after a stream.
 - **Display and input:** new drivers for the X2000 DPU, the MIPI DSI glue, the ST77916 panel and the PWM backlight. Touch uses `cst816x`, and the buttons use `gpio-keys` (no hardware gestures: discsys times presses itself).
@@ -51,7 +51,7 @@ The programs and scripts find out at run time which kernel runs:
 ## Missing on Linux 7.4
 
 - S/PDIF output.
-- USB host (external USB DAC, keyboard, storage): no driver for the USB-C chip.
+- USB host (external USB DAC, keyboard, storage): the kernel has it, but there is no driver for the USB-C chip, so nothing turns on the 5 V output and the host role. Done by hand (`i2cset -y 2 0x1a 0x01 0x26`, then `host` to `/sys/class/usb_role/13500000.otg-role-switch/role`), a FiiO KA5 played at all its rates up to 768 kHz.
 - The USB storage and USB DAC modes: the kernel has no mass-storage or UAC2 gadget function.
 - The `wideband` DAC filter.
 
@@ -79,9 +79,9 @@ The build goes to `output-mainline/`, so the 2 flavours do not share packages an
 
 Kernel development (in `mainline/scripts/`):
 
-- `kernel-tree` makes a kernel git tree from the snapshot and the patches (default `../linux`). The tag `v<version>` marks the snapshot. `kernel-export` writes each commit after that tag back as a patch.
-- To move to a newer kernel: add a commit with the new snapshot on the old tag and tag it. Rebase the patches onto the new tag. Then set `DISC_LINUX_VERSION` and `DISC_LINUX_TAR_SHA256` in `disc-linux.mk` and run `kernel-export`. `DISC_LINUX_TAR_SHA256` is the SHA-256 of the uncompressed tar, because git.kernel.org compresses the snapshots each time.
-- `disc-ml` builds that tree with an initramfs and boots it on the player from the stock kernel's rescue shell, without a write to the NAND. `disc-kexec`, `disc-klog` and `disc-boot` are its parts: start a kernel through `discjump`, read the kernel log that survives a reset, and arm the rescue shell.
+- `disc-ml` builds the kernel from the snapshot and the patches in `output-mainline/disc-ml/`, with an initramfs, and boots it on the player from the stock kernel's rescue shell, without a write to the NAND. The initramfs also carries the build's modules and the Linux 7.4 boot files, so the image on the player can be either flavour. `disc-ml --build-only` only builds. `disc-kexec`, `disc-klog` and `disc-boot` are its parts: start a kernel through `discjump`, read the kernel log that survives a reset, and arm the rescue shell.
+- To edit the patches: `kernel-tree DIR` makes a kernel git tree in DIR from the snapshot and the patches. The tag `v<version>` marks the snapshot. Commit your changes there, then `kernel-export DIR` writes each commit after that tag back as a patch.
+- To move to a newer kernel: add a commit with the new snapshot on the old tag and tag it. Rebase the patches onto the new tag. Then set `DISC_LINUX_VERSION` and `DISC_LINUX_TAR_SHA256` in `disc-linux.mk` and run `kernel-export DIR`. `DISC_LINUX_TAR_SHA256` is the SHA-256 of the uncompressed tar, because git.kernel.org compresses the snapshots each time.
 
 You must build each kernel for this player for MIPS32r2, with `MIPS_O32_FP64_SUPPORT`. A MIPS32r5 kernel does not work, because the CPU does not have the `eretnc` instruction. For the Power button and mask-ROM mode, refer to [HARDWARE.md](HARDWARE.md#mask-rom-mode-and-the-power-button).
 

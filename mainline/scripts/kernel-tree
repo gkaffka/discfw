@@ -1,10 +1,12 @@
 #!/bin/sh
-# A git tree of the Disc kernel for development: the tarball disc-linux builds from (tag v<version>) with the
-# package's patches as commits. Work there, try it with disc-ml, then kernel-export. Usage: kernel-tree [DIR]
+# For editing the kernel patches: a git tree in DIR (a new directory) of the snapshot disc-linux builds from (tag
+# v<version>) with the package's patches as commits. Commit there, kernel-export DIR, then disc-ml builds the patches.
+# Usage: kernel-tree DIR
 set -e
+[ -n "$1" ] || { echo "usage: kernel-tree DIR" >&2; exit 2; }
+D=$(realpath -m "$1")
 cd "$(dirname "$0")/../.."
 OS=$PWD
-D=${1:-$OS/../linux}
 V=$(sed -n 's/^DISC_LINUX_VERSION = //p' mainline/package/disc-linux/disc-linux.mk)
 T=dl/disc-linux/linux-$V.tar.gz
 [ -f "$T" ] || make MAINLINE=1 br-disc-linux-source

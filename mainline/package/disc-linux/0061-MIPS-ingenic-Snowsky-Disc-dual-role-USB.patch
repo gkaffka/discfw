@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Sun, 20 Dec 2026 22:04:26 +0100
+Subject: [PATCH] MIPS: ingenic: Snowsky Disc: dual-role USB
+
+VBUS goes to the charger, not to the SoC, so the controller detects no
+over-current. The port is a device by default; the host role is set
+through the role switch.
+---
+ arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts b/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts
+index f0b7f8e2f..8cdb431e1 100644
+--- a/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts
++++ b/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts
+@@ -573,8 +573,12 @@ &otg_phy {
+ 	status = "okay";
+ };
+ 
++/* VBUS goes to the charger, not to the SoC */
+ &otg {
+-	dr_mode = "peripheral";
++	dr_mode = "otg";
++	usb-role-switch;
++	role-switch-default-mode = "peripheral";
++	disable-over-current;
+ 	status = "okay";
+ };
+ 

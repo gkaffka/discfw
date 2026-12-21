@@ -1,0 +1,114 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Sun, 20 Dec 2026 22:04:26 +0100
+Subject: [PATCH] usb: dwc2: the PHY mode follows the USB role
+
+dwc2 never sets the PHY mode for a role it switches to, and
+usb_add_hcd() sets the PHY to host mode at probe, after the role switch
+has started the default role. The Ingenic X2000 transceiver has a mode
+for each role.
+
+Set the PHY mode for the default role at probe, at every role change and
+at resume, and keep the USB core away from the PHY of a controller with
+a role switch: dwc2 already initialises and powers it.
+---
+ drivers/usb/dwc2/drd.c | 38 +++++++++++++++++++++++++-------------
+ drivers/usb/dwc2/hcd.c |  1 +
+ 2 files changed, 26 insertions(+), 13 deletions(-)
+
+diff --git a/drivers/usb/dwc2/drd.c b/drivers/usb/dwc2/drd.c
+index 1ad8fa3f8..314422199 100644
+--- a/drivers/usb/dwc2/drd.c
++++ b/drivers/usb/dwc2/drd.c
+@@ -83,6 +83,23 @@ static int dwc2_ovr_bvalid(struct dwc2_hsotg *hsotg, bool valid)
+ 	return 0;
+ }
+ 
++static void dwc2_drd_set_phy_mode(struct dwc2_hsotg *hsotg, enum usb_role role)
++{
++	enum phy_mode mode = role == USB_ROLE_HOST ? PHY_MODE_USB_HOST : PHY_MODE_USB_DEVICE;
++
++	if (hsotg->phy && role != USB_ROLE_NONE && phy_set_mode(hsotg->phy, mode))
++		dev_warn(hsotg->dev, "failed to set the PHY mode\n");
++}
++
++static enum usb_role dwc2_drd_default_role(struct dwc2_hsotg *hsotg)
++{
++	if (hsotg->role_sw_default_mode == USB_DR_MODE_HOST)
++		return USB_ROLE_HOST;
++	if (hsotg->role_sw_default_mode == USB_DR_MODE_PERIPHERAL)
++		return USB_ROLE_DEVICE;
++	return USB_ROLE_NONE;
++}
++
+ static int dwc2_drd_role_sw_set(struct usb_role_switch *sw, enum usb_role role)
+ {
+ 	struct dwc2_hsotg *hsotg = usb_role_switch_get_drvdata(sw);
+@@ -119,13 +136,8 @@ static int dwc2_drd_role_sw_set(struct usb_role_switch *sw, enum usb_role role)
+ 
+ 	spin_lock_irqsave(&hsotg->lock, flags);
+ 
+-	if (role == USB_ROLE_NONE) {
+-		/* default operation mode when usb role is USB_ROLE_NONE */
+-		if (hsotg->role_sw_default_mode == USB_DR_MODE_HOST)
+-			role = USB_ROLE_HOST;
+-		else if (hsotg->role_sw_default_mode == USB_DR_MODE_PERIPHERAL)
+-			role = USB_ROLE_DEVICE;
+-	}
++	if (role == USB_ROLE_NONE)
++		role = dwc2_drd_default_role(hsotg);
+ 
+ 	if ((IS_ENABLED(CONFIG_USB_DWC2_PERIPHERAL) ||
+ 	     IS_ENABLED(CONFIG_USB_DWC2_DUAL_ROLE)) &&
+@@ -156,6 +168,8 @@ static int dwc2_drd_role_sw_set(struct usb_role_switch *sw, enum usb_role role)
+ 
+ 	spin_unlock_irqrestore(&hsotg->lock, flags);
+ 
++	dwc2_drd_set_phy_mode(hsotg, role);
++
+ 	if (!already && hsotg->dr_mode == USB_DR_MODE_OTG)
+ 		/* This will raise a Connector ID Status Change Interrupt */
+ 		dwc2_force_mode(hsotg, role == USB_ROLE_HOST);
+@@ -197,6 +211,7 @@ int dwc2_drd_init(struct dwc2_hsotg *hsotg)
+ 
+ 	/* Enable override and initialize values */
+ 	dwc2_ovr_init(hsotg);
++	dwc2_drd_set_phy_mode(hsotg, dwc2_drd_default_role(hsotg));
+ 
+ 	return 0;
+ }
+@@ -223,12 +238,8 @@ void dwc2_drd_resume(struct dwc2_hsotg *hsotg)
+ 		/* get last known role (as the get ops isn't implemented by this driver) */
+ 		role = usb_role_switch_get_role(hsotg->role_sw);
+ 
+-		if (role == USB_ROLE_NONE) {
+-			if (hsotg->role_sw_default_mode == USB_DR_MODE_HOST)
+-				role = USB_ROLE_HOST;
+-			else if (hsotg->role_sw_default_mode == USB_DR_MODE_PERIPHERAL)
+-				role = USB_ROLE_DEVICE;
+-		}
++		if (role == USB_ROLE_NONE)
++			role = dwc2_drd_default_role(hsotg);
+ 
+ 		/* restore last role that may have been lost */
+ 		if (role == USB_ROLE_HOST)
+@@ -236,6 +247,7 @@ void dwc2_drd_resume(struct dwc2_hsotg *hsotg)
+ 		else if (role == USB_ROLE_DEVICE)
+ 			dwc2_ovr_bvalid(hsotg, true);
+ 
++		dwc2_drd_set_phy_mode(hsotg, role);
+ 		dwc2_force_mode(hsotg, role == USB_ROLE_HOST);
+ 
+ 		dev_dbg(hsotg->dev, "resuming %s-session valid\n",
+diff --git a/drivers/usb/dwc2/hcd.c b/drivers/usb/dwc2/hcd.c
+index 40ab50538..aa766cbaf 100644
+--- a/drivers/usb/dwc2/hcd.c
++++ b/drivers/usb/dwc2/hcd.c
+@@ -5176,6 +5176,7 @@ int dwc2_hcd_init(struct dwc2_hsotg *hsotg)
+ 		goto error1;
+ 
+ 	hcd->has_tt = 1;
++	hcd->skip_phy_initialization = !!hsotg->role_sw;
+ 
+ 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+ 	if (!res) {

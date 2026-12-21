@@ -1,22 +1,58 @@
 #!/bin/sh
-# Kernel dev loop: build the dev tree (kernel-tree; DISC_KTREE, default ../linux) into DISC_KBUILD (../linux-build),
-# reboot the player into the stock kernel's rescue shell, jump into the build from there (discjump, no flashing), wait
-# for USB. The initramfs carries the current rootfs overlay and changed binaries over the flashed rootfs.
-# Usage: disc-ml [--no-build] [WDT_TICKS]
+# Kernel dev loop: build Linux from the kernel.org snapshot and mainline/package/disc-linux's patches, with an initramfs,
+# in output-mainline/disc-ml; reboot the player into the stock kernel's rescue shell, jump into the build from there
+# (discjump, no flashing), wait for USB. The initramfs carries the current rootfs overlay, changed binaries, this build's
+# modules and the Linux 7.4 boot files over the flashed rootfs. Needs a `make MAINLINE=1` output (target, toolchain).
+# Usage: disc-ml [--no-build | --build-only] [WDT_TICKS]
 set -e
 cd "$(dirname "$0")/../.."
 OS=$PWD
-K=${DISC_KTREE:-$OS/../linux}
-B=${DISC_KBUILD:-$OS/../linux-build}
+P=$OS/mainline/package/disc-linux
+W=$OS/output-mainline/disc-ml
+K=$W/linux
+B=$W/build
 TTY=/dev/serial/by-id/usb-discfw_discfw_Serial_discfw-if00
 export PATH=$OS/output-mainline/host/bin:$PATH
-if [ "$1" = --no-build ]; then shift; else
-	make -C "$K" O="$B" ARCH=mips CROSS_COMPILE=mipsel-linux- snowsky_disc_defconfig > /dev/null
-	mainline/mkinitramfs.sh --dev "$B/initramfs" "$OS/output-mainline/target" > "$B/initramfs.list"
-	"$K/scripts/config" --file "$B/.config" --set-str INITRAMFS_SOURCE "$B/initramfs.list"
-	make -C "$K" O="$B" ARCH=mips CROSS_COMPILE=mipsel-linux- olddefconfig > /dev/null
-	make -C "$K" O="$B" ARCH=mips CROSS_COMPILE=mipsel-linux- -j"$(nproc)" vmlinux > "$B/build.log" 2>&1 || { grep -E 'error|Error' "$B/build.log" | head; exit 1; }
-fi
+[ -f "$OS/output-mainline/target/usr/lib/discfw/kernel/discjump.ko" ] || { echo "run make MAINLINE=1 first" >&2; exit 1; }
+m() { make -C "$K" O="$B" ARCH=mips CROSS_COMPILE=mipsel-linux- LOCALVERSION= KBUILD_BUILD_USER=discfw KBUILD_BUILD_HOST=discfw "$@"; }
+
+source_tree() {
+	V=$(sed -n 's/^DISC_LINUX_VERSION = //p' "$P/disc-linux.mk")
+	sum=$(sed -n 's/^DISC_LINUX_TAR_SHA256 = //p' "$P/disc-linux.mk")
+	T=$OS/dl/disc-linux/linux-$V.tar.gz
+	stamp=$( (echo "$V $sum"; cat "$P"/*.patch) | sha256sum | cut -c1-64)
+	[ "$(cat "$W/linux.stamp" 2> /dev/null)" != "$stamp" ] || return 0
+	[ -f "$T" ] || make MAINLINE=1 br-disc-linux-source
+	echo "$sum  -" > "$W/tar.sha256"
+	gzip -dc "$T" | sha256sum -c --quiet "$W/tar.sha256"
+	rm -rf "$W/linux.new"
+	mkdir -p "$W/linux.new" "$K"
+	gzip -dc "$T" | tar -x --strip-components=1 -C "$W/linux.new"
+	for p in "$P"/*.patch; do patch -s -p1 -d "$W/linux.new" < "$p"; done
+	rsync -rlc --delete "$W/linux.new/" "$K/"
+	rm -rf "$W/linux.new"
+	echo "$stamp" > "$W/linux.stamp"
+	echo "kernel source: Linux $V + $(ls "$P"/*.patch | wc -l) patches"
+}
+
+build() {
+	mkdir -p "$W"
+	source_tree
+	m snowsky_disc_defconfig > /dev/null
+	"$K/scripts/config" --file "$B/.config" --set-str INITRAMFS_SOURCE "$W/initramfs.list"
+	m olddefconfig > /dev/null
+	[ -f "$W/initramfs.list" ] || echo "dir /dev 0755 0 0" > "$W/initramfs.list"
+	m -j"$(nproc)" vmlinux modules > "$B/build.log" 2>&1 || { grep -E 'error|Error' "$B/build.log" | head; exit 1; }
+	mainline/mkinitramfs.sh --dev "$B" "$W/initramfs" "$OS/output-mainline/target" > "$W/initramfs.list"
+	m -j"$(nproc)" vmlinux >> "$B/build.log" 2>&1 || { grep -E 'error|Error' "$B/build.log" | head; exit 1; }
+	echo "built $(cat "$B/include/config/kernel.release") in $B"
+}
+
+case $1 in
+--no-build) shift ;;
+--build-only) build; exit 0 ;;
+*) build ;;
+esac
 mipsel-linux-objcopy -O binary -R .reginfo -R .notes -R .note -R .comment -R .mdebug -R .note.gnu.build-id -R .MIPS.abiflags "$B/vmlinux" "$B/vmlinux.bin"
 entry=$(readelf -h "$B/vmlinux" | sed -n 's/.*Entry point address: *//p')
 D=$(mktemp -d)
@@ -39,5 +75,9 @@ t0=$(date +%s)
 while [ -e $TTY ] && [ $(($(date +%s) - t0)) -lt 30 ]; do sleep 0.5; done
 while [ ! -e $TTY ] && [ $(($(date +%s) - t0)) -lt 120 ]; do sleep 1; done
 [ -e $TTY ] || { echo "no USB after 120 s"; exit 1; }
-sleep 2
-echo "USB back after $(($(date +%s) - t0)) s: $(scripts/disc-sh 'uname -r' | sed -n 2p)"
+for i in 1 2 3 4 5 6 7 8 9 10; do
+	r=$(timeout 5 scripts/disc-sh 'uname -r' | sed -n 2p)
+	[ -n "$r" ] && break
+	sleep 2
+done
+echo "USB back after $(($(date +%s) - t0)) s: ${r:-no shell}"
