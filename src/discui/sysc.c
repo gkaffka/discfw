@@ -265,8 +265,15 @@ static void on_line(struct lconn *c, char *line, void *arg)
 		ui_toast(v);
 	} else if (!strcmp(tag, "!set")) {
 		char key[64];
+		const char *old;
+
 		kv_get(line, "key", key, sizeof(key));
+		old = set_get(key);
 		kv_get(line, "val", v, sizeof(v));
+		/* The connect-time sync repeats every value; skip the ones the UI
+		 * already has so a font change does not restart it for nothing. */
+		if (old && !strcmp(old, v))
+			return;
 		set_put(key, v);
 		if (!strcmp(key, "ui.font") || !strcmp(key, "ui.accent"))
 			ui_restart();

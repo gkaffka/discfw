@@ -50,6 +50,22 @@ static void err(struct client *cl, const char *msg)
 	reply(cl, &b);
 }
 
+/* The UI loads the settings file on startup, which can happen before the
+ * system service has saved its own changes (auto-detected folders wait for
+ * MPD to connect). Push every current value so a fresh UI starts in sync. */
+static void sync_settings(struct client *cl)
+{
+	for (int i = 0; i < set_ndefs; i++) {
+		struct kvbuf b;
+
+		kv_init(&b);
+		kv_raw(&b, "!set");
+		kv_str(&b, "key", set_defs[i].key);
+		kv_str(&b, "val", set_get(set_defs[i].key));
+		reply(cl, &b);
+	}
+}
+
 void ev_send(const char *line)
 {
 	for (int i = 0; i < MAX_CLIENTS; i++)
@@ -157,8 +173,10 @@ static void handle(struct client *cl, char *line)
 		}
 		ok(cl);
 		snapshot(cl, "!state");
-		if (cl->ui)
+		if (cl->ui) {
 			ota_ui_hello();
+			sync_settings(cl);
+		}
 	} else if (!strcmp(cmd, "pong")) {
 		cl->missed = 0;
 	} else if (!strcmp(cmd, "drawn")) {
