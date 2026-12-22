@@ -3,6 +3,7 @@ import time
 
 import pytest
 
+from harness.proto import LineClient
 from harness.util import until
 
 
@@ -551,3 +552,57 @@ def test_charge_full_toggles_skip_flag(stack, dsys):
     assert dsys.state()["batskip"] == "1"
     dsys.cmd("charge", "limit")
     assert dsys.state()["batskip"] == "0"
+
+
+CUT = {**SYS, "env": {"DISC_MINUTE_MS": "400"}}
+
+
+def panel_cut(dsys):
+    return dsys.state()["panelcut"] == "1"
+
+
+@pytest.mark.stack(**CUT, settings={"power.performance.panel_off_min": "1"})
+def test_panel_is_cut_a_while_after_the_screen_goes_off(dsys):
+    time.sleep(0.6)
+    assert not panel_cut(dsys)
+    dsys.cmd("screen", "off")
+    assert not panel_cut(dsys)
+    until(lambda: panel_cut(dsys), "panel cut")
+    dsys.cmd("screen", "on")
+    assert not panel_cut(dsys)
+    time.sleep(0.6)
+    assert not panel_cut(dsys)
+
+
+@pytest.mark.stack(**CUT, settings={"power.performance.panel_off_min": "1"})
+def test_a_wake_before_the_cut_cancels_it(dsys):
+    dsys.cmd("screen", "off")
+    time.sleep(0.2)
+    dsys.cmd("screen", "on")
+    time.sleep(0.6)
+    assert not panel_cut(dsys)
+
+
+@pytest.mark.stack(**CUT)
+def test_profile_change_in_the_dark_applies_from_the_screen_off_time(dsys):
+    dsys.cmd("screen", "off")
+    time.sleep(0.6)
+    assert not panel_cut(dsys)
+    dsys.set("power.performance.panel_off_min", 60)
+    time.sleep(0.2)
+    assert not panel_cut(dsys)
+    dsys.set("power.performance.panel_off_min", 1)
+    until(lambda: panel_cut(dsys), "panel cut", timeout=0.3)
+
+
+@pytest.mark.stack(**CUT, settings={"power.performance.panel_off_min": "1"})
+def test_panel_gets_its_power_back_when_the_ui_goes(stack, dsys):
+    ui = LineClient(os.path.join(stack.run, "discsys.sock"))
+    ui.connect(wait=5)
+    ui.sock.sendall(b"hello ui\n")
+    dsys.cmd("screen", "off")
+    until(lambda: panel_cut(dsys), "panel cut")
+    ui.close()
+    until(lambda: not panel_cut(dsys), "panel power back", timeout=0.3)
+    until(lambda: panel_cut(dsys), "panel cut again")
+    assert dsys.state()["screen"] == "off"

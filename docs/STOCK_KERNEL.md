@@ -231,7 +231,24 @@ The kernel has a full Type-C and PD stack, with sysfs files in `/sys/bus/i2c/dev
 | `/sys/class/backlight/backlight/brightness` | 0–40 |
 | `/sys/class/backlight/backlight/bl_power` | backlight power |
 
-**Trap:** `FBIOBLANK` with `FB_BLANK_POWERDOWN` turns off the panel power, and unblank does not turn it on again. The screen stays dark until the player restarts. Thus discsys turns off the screen with the sleep ioctls and the backlight.
+**Trap:** `FBIOBLANK` with `FB_BLANK_POWERDOWN` turns off the panel power, and unblank does not set up the panel again. The screen stays dark until the player restarts. Thus discsys turns off the screen with the sleep ioctls and the backlight.
+
+### Deep screen sleep
+
+With the sleep ioctls, the panel power and the DSI link stay on. A power-down blank turns them off. On 2026-12-22, with V2.73, the median battery current decreased from 66 mA to 59 mA (screen, Wi-Fi and DAC off).
+
+The panel driver does the power-up and the panel setup only while a static flag is 0. It sets the flag at boot and never clears it. The module `/usr/lib/discfw/panelcut.ko` (`src/panelcut/`) clears the flag, and the next unblank then does the full setup. The module gets the address of the flag from the code of the driver. If it does not know the code, it changes nothing, and the screen stays in normal sleep. The module does not stay loaded: `insmod` always shows an error, and `ECANCELED` means that the flag is clear.
+
+discsys does these steps when `power.<profile>.panel_off_min` ends:
+
+1. It loads the module.
+2. It starts the scan-out again and waits 100 ms.
+3. It creates `/run/panel.cut` and opens `/dev/fb0`.
+4. It sends the power-down blank. The kernel stops the scan-out, the DSI link and the clocks.
+
+At a wake, discsys sends the unblank through the same file descriptor (approximately 0.5 s), removes `/run/panel.cut` and waits 100 ms. Then it does the usual wake.
+
+**Trap:** while `/run/panel.cut` exists, do not open `/dev/fb0` and do not read `test_fb_enable`. The 2 operations write to the display engine while its clocks are off. If discui stops, discsys turns the panel power on before the new discui opens the framebuffer. discui waits a maximum of 3 s for this.
 
 ## Buttons
 

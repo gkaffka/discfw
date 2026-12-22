@@ -89,6 +89,7 @@ static void snapshot(struct client *cl, const char *tag)
 	kv_raw(&b, tag);
 	kv_str(&b, "screen", sys.screen == SCR_ON ? "on" : sys.screen == SCR_DIM ? "dim" : "off");
 	kv_int(&b, "locked", sys.locked);
+	kv_int(&b, "panelcut", screen_panel_cut());
 	kv_int(&b, "vol", sys.volume);
 	kv_str(&b, "out", output_name(sys.output));
 	kv_int(&b, "jack", sys.jack);
@@ -355,13 +356,22 @@ static void on_line(struct lconn *c, char *line, void *arg)
 		handle(arg, line);
 }
 
+static void forget(struct client *cl)
+{
+	bool ui = cl->ui;
+
+	lc_close(&cl->c);
+	cl->used = cl->watch = cl->ui = false;
+	if (ui)
+		screen_ui_gone();
+}
+
 static void drop(struct client *cl)
 {
 	if (cl->src)
 		g_source_remove(cl->src);
 	cl->src = 0;
-	lc_close(&cl->c);
-	cl->used = cl->watch = cl->ui = false;
+	forget(cl);
 }
 
 static gboolean on_client(gint fd, GIOCondition cond, gpointer data)
@@ -375,8 +385,7 @@ static gboolean on_client(gint fd, GIOCondition cond, gpointer data)
 		lc_flush(&cl->c);
 	if (cl->c.dead || (cl->c.eof && !lc_pending(&cl->c))) {
 		cl->src = 0;
-		lc_close(&cl->c);
-		cl->used = cl->watch = cl->ui = false;
+		forget(cl);
 		return G_SOURCE_REMOVE;
 	}
 	return G_SOURCE_CONTINUE;

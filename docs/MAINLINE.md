@@ -55,6 +55,7 @@ The programs and scripts find out at run time which kernel runs:
 - USB host (external USB DAC, keyboard, storage): the kernel has it, but there is no driver for the USB-C chip, so nothing turns on the 5 V output and the host role. Done by hand (`i2cset -y 2 0x1a 0x01 0x26`, then `host` to `/sys/class/usb_role/13500000.otg-role-switch/role`), a FiiO KA5 played at all its rates up to 768 kHz.
 - The USB storage and USB DAC modes: the kernel has no mass-storage or UAC2 gadget function.
 - The `wideband` DAC filter.
+- Deep screen sleep (`panel_off_min`). Refer to open issue 5.
 
 ## FiiO files on Linux 7.4
 
@@ -112,7 +113,7 @@ When Linux 7.4 does not need the 2 files, it does not use mtd4. These parts are 
 
    Thus, the fast wake uses approximately 8 mA more while the screen is off. The cause of the 6 mA of the panel in sleep mode is not known.
 
-   A possible solution is not done: remove the power of the panel and stop the DSI host after 2 minutes with the screen off. Then a wake in the first 2 minutes is fast. A subsequent wake must do the full panel setup again, and we estimate approximately 0.6 s for it.
+   A possible solution is not done on Linux 7.4 (the stock kernel has it: [STOCK_KERNEL.md](STOCK_KERNEL.md#deep-screen-sleep)): remove the power of the panel and stop the DSI host after 2 minutes with the screen off. Then a wake in the first 2 minutes is fast. A subsequent wake must do the full panel setup again, and we estimate approximately 0.6 s for it.
 
    These patches made the wake faster:
    - 0065: the DPU starts after the panel setup. Before, the DPU sent pixels during the setup, and the DSI host sent only 1 setup packet in each frame.

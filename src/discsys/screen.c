@@ -3,6 +3,7 @@
 #include <disc/evdev.h>
 #include <disc/paths.h>
 #include <disc/settings.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <glib-unix.h>
 #include <linux/fb.h>
@@ -10,6 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/syscall.h>
 #include <syslog.h>
 #include <unistd.h>
 
@@ -22,12 +24,18 @@
 #define TOUCH_SLEEP _IO(0xef, 0x03)
 #define TOUCH_WAKE _IO(0xef, 0x04)
 #define DPU_DEBUG "/sys/class/graphics/fb0/device/debug/"
+#define FB_BLANK_FILE "/sys/class/graphics/fb0/blank"
+#define CUT_MODULE "/usr/lib/discfw/panelcut.ko"
+#define CUT_SETTLE_MS 100
 #define PANEL_WAKE_MS 120
 #define DRAWN_TIMEOUT_MS 400
+#define SCANOUT_MS 40 /* two refreshes: the panel then has the whole new frame */
 #define FIRST_DRAWN_TIMEOUT_MS 20000
 
-static guint dim_src, off_src, wake_src, drawn_src;
-static bool waiting_drawn, fb_panel;
+static guint dim_src, off_src, cut_src, wake_src, drawn_src;
+static bool waiting_drawn, fb_panel, cut, cut_failed;
+static int cut_fd = -1;
+static gint64 off_since;
 static char touch_inhibit[96];
 
 static void write_int(const char *path, int v)
@@ -89,8 +97,66 @@ static void fb_blank(bool off)
 		write_int(touch_inhibit, off);
 }
 
+/* The module refuses to stay loaded: ECANCELED is its success. */
+static bool allow_panel_setup(void)
+{
+	int fd = open(CUT_MODULE, O_RDONLY | O_CLOEXEC);
+	bool ok;
+
+	if (fd < 0)
+		return false;
+	ok = syscall(SYS_finit_module, fd, "", 0) && errno == ECANCELED;
+	close(fd);
+	return ok;
+}
+
+/* FiiO's kernel: panel power, DSI link and display engine clocks off. Nothing may open the framebuffer or start the
+ * scan-out until panel_restore(). The held descriptor takes the framebuffer lock without an open. */
+static bool panel_cut(void)
+{
+	const char *mark = disc_run_path("panel.cut");
+	int fd;
+
+	if (sys.fake_hw)
+		return true;
+	if (!allow_panel_setup())
+		return false;
+	scanout(true);
+	g_usleep(CUT_SETTLE_MS * 1000);
+	if ((fd = open(mark, O_WRONLY | O_CREAT | O_CLOEXEC, 0644)) < 0)
+		return false;
+	close(fd);
+	cut_fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
+	if (cut_fd >= 0 && !ioctl(cut_fd, FBIOBLANK, FB_BLANK_POWERDOWN))
+		return true;
+	if (cut_fd >= 0)
+		close(cut_fd);
+	cut_fd = -1;
+	unlink(mark);
+	return false;
+}
+
+static void panel_restore(void)
+{
+	if (!cut)
+		return;
+	cut = false;
+	if (sys.fake_hw)
+		return;
+	if (cut_fd >= 0) {
+		ioctl(cut_fd, FBIOBLANK, FB_BLANK_UNBLANK);
+		close(cut_fd);
+		cut_fd = -1;
+	} else {
+		write_int(FB_BLANK_FILE, FB_BLANK_UNBLANK);
+	}
+	unlink(disc_run_path("panel.cut"));
+	g_usleep(CUT_SETTLE_MS * 1000);
+}
+
 static void panel(bool on)
 {
+	panel_restore();
 	if (fb_panel) {
 		fb_blank(!on);
 	} else if (on) {
@@ -159,12 +225,41 @@ static gboolean on_off(gpointer data)
 	return G_SOURCE_REMOVE;
 }
 
+static gboolean on_cut(gpointer data)
+{
+	(void)data;
+	cut_src = 0;
+	if ((cut = panel_cut()))
+		return G_SOURCE_REMOVE;
+	cut_failed = true;
+	scanout(false);
+	logmsg(LOG_WARNING, "cannot cut the panel power, the screen stays in normal sleep");
+	return G_SOURCE_REMOVE;
+}
+
+static void schedule_cut(void)
+{
+	int mins = power_profile_int("panel_off_min");
+	gint64 left = off_since + mins * (gint64)power_minute_ms() - now_ms();
+
+	stop(&cut_src);
+	if (mins > 0 && !cut && !cut_failed && !fb_panel && !sys.shutting_down)
+		cut_src = g_timeout_add(left > 0 ? (guint)left : 0, on_cut, NULL);
+}
+
+bool screen_panel_cut(void)
+{
+	return cut;
+}
+
 void screen_reschedule(void)
 {
 	int dim = power_profile_int("dim_s"), off = power_profile_int("off_s");
 
 	stop(&dim_src);
 	stop(&off_src);
+	if (sys.screen == SCR_OFF)
+		schedule_cut();
 	if (sys.screen == SCR_OFF || sys.shutting_down || ota_installing())
 		return;
 	if (dim > 0 && (off <= 0 || dim < off))
@@ -191,8 +286,10 @@ static gboolean on_drawn_timeout(gpointer data)
 
 void screen_ui_drawn(void)
 {
-	if (waiting_drawn)
-		lights_on();
+	if (!waiting_drawn)
+		return;
+	stop(&drawn_src);
+	drawn_src = g_timeout_add(SCANOUT_MS, on_drawn_timeout, NULL);
 }
 
 static gboolean on_panel_awake(gpointer data)
@@ -218,6 +315,7 @@ void screen_set(enum screen_state s, bool lock)
 		waiting_drawn = false;
 		if (prev != SCR_OFF) {
 			sys.screen = SCR_OFF;
+			off_since = now_ms();
 			backlight(0);
 			panel(false);
 		}
@@ -229,6 +327,7 @@ void screen_set(enum screen_state s, bool lock)
 	sys.last_activity = now_ms();
 	screen_reschedule();
 	if (prev == SCR_OFF) {
+		stop(&cut_src);
 		panel(true);
 		wake_src = g_timeout_add(PANEL_WAKE_MS, on_panel_awake, NULL);
 		return;
@@ -246,6 +345,18 @@ void screen_ui_started(void)
 		fb_blank(true);
 	else
 		scanout(false);
+}
+
+/* A restarted UI opens the framebuffer, so the panel gets its power back first and sleeps again. */
+void screen_ui_gone(void)
+{
+	if (!cut || sys.shutting_down)
+		return;
+	panel(true);
+	g_usleep(PANEL_WAKE_MS * 1000);
+	panel(false);
+	off_since = now_ms();
+	schedule_cut();
 }
 
 void screen_unlock(void)
@@ -306,6 +417,7 @@ void screen_init(void)
 		if ((fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)) >= 0)
 			g_unix_fd_add(fd, G_IO_IN, on_touch, NULL);
 	}
+	cut = !sys.fake_hw && !access(disc_run_path("panel.cut"), F_OK);
 	panel(true);
 	waiting_drawn = true;
 	drawn_src = g_timeout_add(FIRST_DRAWN_TIMEOUT_MS, on_drawn_timeout, NULL);

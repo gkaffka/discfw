@@ -1,0 +1,5 @@
+config BR2_PACKAGE_PANELCUT
+	bool "panelcut"
+	help
+	  Module for FiiO's kernel: lets discsys cut the power of the
+	  screen's panel and set it up again.
