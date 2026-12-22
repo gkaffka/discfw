@@ -24,6 +24,7 @@ struct cv {
 };
 
 static struct cv *open_cv;
+static bool holding;
 
 static int64_t now(void)
 {
@@ -117,6 +118,16 @@ static void tick(lv_timer_t *t)
 	follow(lv_timer_get_user_data(t), false);
 }
 
+static void hold_update(struct cv *v)
+{
+	bool want = set_get_bool("ui.lyrics_awake") && !v->closed && v->page == 1 && v->lyr && app.mpd.state == PS_PLAY;
+
+	if (want == holding)
+		return;
+	holding = want;
+	sysc_send("screen %s", want ? "hold" : "release");
+}
+
 static void update_timer(struct cv *v)
 {
 	if (following(v)) {
@@ -127,6 +138,7 @@ static void update_timer(struct cv *v)
 		lv_timer_delete(v->timer);
 		v->timer = NULL;
 	}
+	hold_update(v);
 }
 
 static void want_page(struct cv *v, int p)
@@ -251,7 +263,7 @@ static void on_event(uint32_t evs, void *ctx)
 		update_lyrics(v);
 	if (evs & EV_STATUS)
 		follow(v, true);
-	if (evs & (EV_STATUS | EV_SYS))
+	if (evs & (EV_STATUS | EV_SYS | EV_SETTINGS))
 		update_timer(v);
 }
 
@@ -345,6 +357,7 @@ static void cv_closed(void *ctx)
 		lv_timer_delete(v->timer);
 		v->timer = NULL;
 	}
+	hold_update(v);
 	if (open_cv == v)
 		open_cv = NULL;
 }
@@ -355,6 +368,8 @@ static void cv_delete(lv_event_t *e)
 
 	if (v->timer)
 		lv_timer_delete(v->timer);
+	v->closed = true;
+	hold_update(v);
 	if (open_cv == v)
 		open_cv = NULL;
 	free(v);
@@ -452,7 +467,7 @@ void coverview_open(int page)
 	lv_obj_set_hidden(v->dots, true);
 	open_cv = v;
 	update_cover(v);
-	app_listen(v->root, EV_COVER | EV_LYRICS | EV_STATUS | EV_SYS, on_event, v);
+	app_listen(v->root, EV_COVER | EV_LYRICS | EV_STATUS | EV_SYS | EV_SETTINGS, on_event, v);
 	update_lyrics(v);
 	v->want = state_get_int("np.cover_page", 0) == 1;
 	if (page < 0)

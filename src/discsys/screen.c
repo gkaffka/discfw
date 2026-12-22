@@ -27,7 +27,7 @@
 #define FIRST_DRAWN_TIMEOUT_MS 20000
 
 static guint dim_src, off_src, wake_src, drawn_src;
-static bool waiting_drawn, fb_panel;
+static bool waiting_drawn, fb_panel, held;
 static char touch_inhibit[96];
 
 static void write_int(const char *path, int v)
@@ -165,7 +165,7 @@ void screen_reschedule(void)
 
 	stop(&dim_src);
 	stop(&off_src);
-	if (sys.screen == SCR_OFF || sys.shutting_down || ota_installing())
+	if (sys.screen == SCR_OFF || held || sys.shutting_down || ota_installing())
 		return;
 	if (dim > 0 && (off <= 0 || dim < off))
 		dim_src = g_timeout_add_seconds(dim, on_dim, NULL);
@@ -260,6 +260,19 @@ void screen_unlock(void)
 void screen_toggle(void)
 {
 	screen_set(sys.screen == SCR_OFF ? SCR_ON : SCR_OFF, false);
+}
+
+void screen_hold(bool on)
+{
+	if (on == held)
+		return;
+	held = on;
+	if (!on)
+		sys.last_activity = now_ms();
+	if (sys.screen == SCR_DIM)
+		screen_set(SCR_ON, false);
+	else
+		screen_reschedule();
 }
 
 void screen_activity(void)

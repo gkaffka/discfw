@@ -203,8 +203,12 @@ static void handle(struct client *cl, char *line)
 			screen_toggle();
 		else if (!strcmp(a1, "activity"))
 			screen_activity();
+		else if (!strcmp(a1, "hold"))
+			screen_hold(true);
+		else if (!strcmp(a1, "release"))
+			screen_hold(false);
 		else {
-			err(cl, "usage: screen on|off|lock|unlock|toggle|activity");
+			err(cl, "usage: screen on|off|lock|unlock|toggle|activity|hold|release");
 			return;
 		}
 		ok(cl);
@@ -361,6 +365,8 @@ static void drop(struct client *cl)
 		g_source_remove(cl->src);
 	cl->src = 0;
 	lc_close(&cl->c);
+	if (cl->ui)
+		screen_hold(false);
 	cl->used = cl->watch = cl->ui = false;
 }
 
@@ -376,6 +382,8 @@ static gboolean on_client(gint fd, GIOCondition cond, gpointer data)
 	if (cl->c.dead || (cl->c.eof && !lc_pending(&cl->c))) {
 		cl->src = 0;
 		lc_close(&cl->c);
+		if (cl->ui)
+			screen_hold(false);
 		cl->used = cl->watch = cl->ui = false;
 		return G_SOURCE_REMOVE;
 	}
