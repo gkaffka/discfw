@@ -7,13 +7,12 @@ This page tells how to build discfw and how to change it. To install a ready ima
 ```
 Makefile                  downloads and patches Buildroot, then runs it (output in output/, with MAINLINE=1 in output-mainline/)
 configs/disc_defconfig    the Buildroot configuration
-package/                  our Buildroot packages: libdisc, discd, discsys, discui, discrtp, panelcut, lvgl, libldac, font-droid-fallback
+package/                  our Buildroot packages: libdisc, discd, discsys, discui, discrtp, lvgl, libldac, font-droid-fallback
 src/common/               libdisc: settings, key/value protocol, paths, text helpers, EQ, MPD database reader, unit tests
 src/discd/                discd (DAC, charger), discctl, the ALSA hook libdisc_hook.so, discreset
 src/discsys/              discsys (system policy), the discfw command
 src/discui/               discui (LVGL UI), unit tests
 src/discrtp/              discrtp (RTP receiver), unit tests
-src/panelcut/             module for FiiO's kernel: lets discsys cut the panel power (STOCK_KERNEL.md)
 board/disc/               rootfs overlay (init scripts, helpers), post-build and post-image scripts, ABI check
 patches/buildroot/        patches for Buildroot itself
 patches/packages/         patches for Buildroot packages (MPD, mdnsd, gesftpserver, shairport-sync, BlueZ, bluez-alsa, LVGL, glib, linux-headers, brcm-patchram-plus)
@@ -98,7 +97,7 @@ Details:
 - `make br-<target>` runs any Buildroot target, for example `make br-discui-rebuild`, `make br-menuconfig`, `make br-legal-info`. `make menuconfig` and `make savedefconfig` also work.
 - Buildroot does not track dependencies. If the configure options of a package change, run `make br-<pkg>-dirclean` before the rebuild.
 - ccache is on. The cache is `~/.buildroot-ccache`, and the container uses the same cache.
-- `board/disc/check-abi.sh` makes the build fail if an ELF file is not NaN2008 + FP64. `post-build.sh` makes the build fail if the image contains a `.ko` file or a radio firmware file. The exceptions are our module `/usr/lib/discfw/panelcut.ko` and the files of the Linux 7.4 build: `/usr/lib/discfw/kernel/` and the Cypress Wi-Fi firmware from linux-firmware.
+- `board/disc/check-abi.sh` makes the build fail if an ELF file is not NaN2008 + FP64. `post-build.sh` makes the build fail if the image contains a `.ko` file or a radio firmware file. The exceptions are the files of the Linux 7.4 build: `/usr/lib/discfw/kernel/` and the Cypress Wi-Fi firmware from linux-firmware.
 - `board/disc/post-image.sh` makes the build fail if `rootfs.squashfs` is larger than 96 MiB. It also writes `sha256sums.txt`.
 - `make flasher` builds the flasher app (`flasher-app/target/release/discfw-flasher`, Rust 1.95 or newer).
 - `make flash-full` and `make flash-update` build, then run `discfw-flasher install` or `discfw-flasher update` with `rootfs.squashfs`. They use the flasher from `make flasher` if it exists, else `discfw-flasher` from `PATH`. To use another flasher, set `FLASHER`.

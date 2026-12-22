@@ -25,11 +25,6 @@ const char *power_profile(void)
 	return set_profile(sys.powered);
 }
 
-int power_minute_ms(void)
-{
-	return minute_ms;
-}
-
 int power_profile_int(const char *field)
 {
 	return set_profile_int(sys.powered, field);

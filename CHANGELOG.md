@@ -2,11 +2,7 @@
 
 ### Added
 
-- Deep screen sleep: some minutes after the screen goes off, the player also removes the power of the screen. This decreases the battery current by approximately 7 mA, but then the screen comes on after approximately 1 s. Settings → Power → the profile → Deep screen sleep after (Balanced: 2 minutes, Saver: 1 minute, Performance: off).
-
 ### Fixed
-
-- When the screen comes on, it does not show parts of the previous picture for a moment.
 
 ### Misc
 

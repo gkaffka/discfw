@@ -16,8 +16,6 @@ The conditions were the same for the 2 firmwares:
 | Stopped or paused, DAC off | 84 mA | 66 mA |
 | Playback | 112 mA | 100 mA |
 
-These discfw values are from before the deep screen sleep. With it, the current decreases by approximately 7 mA more ([Deep screen sleep](#deep-screen-sleep)).
-
 ## Why the stock firmware uses more current
 
 1. **The DAC stays on for 5 minutes after playback stops: +22 mA.** The delay is fixed in the code of FiiO's player. discfw powers down the DAC after the time in `dac_off_s` of the power profile ([USAGE.md](USAGE.md#battery-and-power)). On discfw, the DAC on costs only 8 mA (74 mA against 66 mA). The cause of this difference is not known. The DAC health checks are probably not the cause ([DAC health checks](#dac-health-checks)).
@@ -56,23 +54,6 @@ discfw does not do these checks. With the DAC on, I2C-3 had 0 interrupts in 20 s
 
 The stock Wi-Fi configuration sets `mpc=0`. With this setting, the Wi-Fi chip keeps its radio on while Wi-Fi has no link, for example when no saved network is in range. This setting was measured on discfw, not on the stock firmware. With `mpc=0`, the idle player used 104 mA. With `mpc=1`, it used 66 mA, approximately 2 mA more than with Wi-Fi off. discfw sets `mpc=1`. The setting has no effect while Wi-Fi has a link ([STOCK_KERNEL.md](STOCK_KERNEL.md#other-workarounds)).
 
-## Deep screen sleep
-
-When the screen goes off, the display panel goes into sleep mode, but its power supply and its data link (DSI) stay on. The stock firmware keeps them on until the screen comes on again. discfw turns them off after the time in `panel_off_min` of the power profile ([USAGE.md](USAGE.md#battery-and-power)).
-
-| Screen off, playback stopped, DAC off, Wi-Fi off | Battery current |
-|---|---|
-| Panel in sleep mode | 66 mA |
-| Panel power and data link off | 59 mA |
-
-- The test had 5 rounds, and each round measured the 2 states. The difference was 6.5 mA to 7 mA in each round. The player had the V2.73 kernel.
-- The test did not include playback. The same 7 mA is approximately 7 % of the 100 mA that discfw uses during playback.
-- After a deep sleep, the screen comes on after approximately 1 s. From the usual sleep mode, it comes on after approximately 0.3 s.
-- The default time is 2 minutes for Balanced and 1 minute for Saver. For Performance and Custom, the function is off.
-- On Linux 7.4, this function is not available. There, the same change decreased the current from 57 mA to 49 mA in a test ([MAINLINE.md](MAINLINE.md)).
-
-For the driver data, refer to [STOCK_KERNEL.md](STOCK_KERNEL.md#deep-screen-sleep).
-
 ## What made no difference
 
 Each of these changes had an effect of 3 mA or less on the current of the stock firmware:
@@ -96,6 +77,5 @@ These items were not measured:
 - The stock firmware with playback paused.
 - The stock firmware with Wi-Fi on.
 - The charge protection of the stock firmware.
-- The deep screen sleep of discfw during playback.
 
 All the values are from 1 player.

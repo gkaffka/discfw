@@ -1,6 +1,5 @@
 import math
 import re
-import zlib
 
 import pytest
 
@@ -67,24 +66,6 @@ def test_screen_off_then_wake_shows_lock(stack, ui, dsys):
     assert st["locked"] == 1
     assert lock_shown(ui)
     assert dsys.state()["locked"] == "1"
-
-
-def framebuffer(ui, path):
-    ui.cmd("shot", str(path))
-    png = path.read_bytes()
-    at = png.index(b"IDAT")
-    raw = zlib.decompress(png[at + 4 : at + 4 + int.from_bytes(png[at - 4 : at], "big")])
-    row = 1 + 360 * 3
-    return b"".join(raw[y * row + 1 + 60 * 3 : y * row + 1 + 300 * 3] for y in range(60, 300))
-
-
-@pytest.mark.stack(settings=SHOWN)
-def test_dark_framebuffer_keeps_no_old_picture(stack, ui, dsys, tmp_path):
-    assert any(framebuffer(ui, tmp_path / "on.png"))
-    sleep_screen(stack, ui, dsys)
-    assert not any(framebuffer(ui, tmp_path / "off.png"))
-    wake(ui)
-    assert any(framebuffer(ui, tmp_path / "awake.png"))
 
 
 @pytest.mark.stack(settings={"lock.enabled": "1"})

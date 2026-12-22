@@ -28,10 +28,7 @@ int main(void)
 	CHECK(set_get("nope") == NULL);
 	CHECK(set_profile_int(false, "dac_off_s") == 60);
 	CHECK(set_profile_int(true, "dac_off_s") == 0);
-	CHECK(set_profile_int(false, "panel_off_min") == 2);
-	CHECK(set_profile_int(true, "panel_off_min") == 0);
 	CHECK(set_put("power.battery", "saver") == 0);
-	CHECK(set_profile_int(false, "panel_off_min") == 1);
 	CHECK(set_profile_int(false, "dac_off_s") == 60);
 	CHECK(set_profile_int(false, "wifi_idle_min") == 5);
 	CHECK(set_profile_int(false, "bt_idle_min") == 10);

@@ -115,9 +115,6 @@ static lv_display_t *create_fb(const char *dev)
 	lv_display_t *d;
 	uint32_t bufsz;
 
-	/* Opening the framebuffer while discsys has the panel cut programs a display engine without clocks. */
-	for (int i = 0; i < 60 && !access(disc_run_path("panel.cut"), F_OK); i++)
-		usleep(50000);
 	fb.fd = open(dev, O_RDWR | O_CLOEXEC);
 	if (fb.fd < 0 || ioctl(fb.fd, FBIOGET_VSCREENINFO, &fb.v) || ioctl(fb.fd, FBIOGET_FSCREENINFO, &f)) {
 		perror(dev);
@@ -191,15 +188,6 @@ int disp_rotation(void)
 	return fb.rot;
 }
 
-static void clear(void)
-{
-	if (shadow)
-		memset(shadow, 0, SCR_W * SCR_H * 4);
-	else if (fb.mem)
-		memset(fb.mem + fb.v.yoffset * fb.stride, 0, fb.v.yres * fb.stride);
-}
-
-/* The dark framebuffer is cleared, so a wake cannot show parts of the old page. */
 void disp_set_active(bool on)
 {
 	if (on == active)
@@ -209,8 +197,7 @@ void disp_set_active(bool on)
 	if (on) {
 		lv_obj_invalidate(lv_screen_active());
 		lv_obj_invalidate(lv_layer_top());
-	} else {
-		clear();
+		lv_refr_now(display);
 	}
 }
 

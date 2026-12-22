@@ -546,15 +546,10 @@ On the player, `/usr/libexec/discfw-test/rtptest.sh [SOAK_MIN]` does the same st
 - **Low battery:** a warning shows at `power.lowbat_warn` %. At `power.lowbat_off` % or below `power.lowbat_mv`, a 30 s countdown starts. Then the player powers off.
 - **Power profiles:**
   - `power.battery` and `power.charger` select saver, balanced, performance or custom.
-  - `power.<profile>.*` sets the dim and off timeouts, deep screen sleep, idle power-off, Wi-Fi and Bluetooth off when unused, DAC power-down and animations.
+  - `power.<profile>.*` sets the dim and off timeouts, idle power-off, Wi-Fi and Bluetooth off when unused, DAC power-down and animations.
   - `dac_off_s` powers the internal DAC down after that number of seconds without a DAC stream. The count also starts at boot.
   - The defaults of `dac_off_s` are: Saver and Balanced 60, Performance and Custom 0. 0 means never.
   - After a power-down, the first track starts approximately 1.3 s late, because the internal DAC does a full initialization.
-- **Deep screen sleep:** `panel_off_min` removes the power of the screen that number of minutes after the screen goes off.
-  - The defaults are: Balanced 2, Saver 1, Performance and Custom 0. 0 means never.
-  - It decreases the battery current by approximately 7 mA while the screen is off.
-  - After a deep sleep, the screen comes on after approximately 1 s. Before, the wake is fast.
-  - Linux 7.4 does not have this setting.
 - `wifi_idle_min` and `bt_idle_min`:
   - They turn Wi-Fi or Bluetooth off after that number of minutes without use, as the shade toggle does. 0 means never.
   - They work only in Player mode.

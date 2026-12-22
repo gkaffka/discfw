@@ -3,7 +3,7 @@ include $(sort $(wildcard $(BR2_EXTERNAL_DISC_PATH)/package/*/*.mk))
 DEJAVU_LICENSE = Bitstream Vera License, public domain
 
 DISC_PACKAGES_TSV = $(TARGET_DIR)/usr/share/discfw/packages.tsv
-DISC_PACKAGES_SKIP = host-% discd discfw-ota discrtp discsys discui libdisc linux-headers panelcut
+DISC_PACKAGES_SKIP = host-% discd discfw-ota discrtp discsys discui libdisc linux-headers
 disc-pkg-var = $(subst ','\'',$($(call UPPERCASE,$(1))_$(2)))
 
 define DISC_PACKAGES_LIST

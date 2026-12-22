@@ -191,8 +191,6 @@ void screen_unlock(void);
 void screen_activity(void);
 void screen_ui_drawn(void);
 void screen_ui_started(void);
-void screen_ui_gone(void);
-bool screen_panel_cut(void);
 void screen_reschedule(void);
 void screen_brightness_changed(void);
 
@@ -203,7 +201,6 @@ void power_sleep_timer(int minutes);
 void power_off(bool reboot);
 const char *power_profile(void);
 int power_profile_int(const char *field);
-int power_minute_ms(void);
 void power_status(struct kvbuf *b);
 int power_charge_full(bool on);
 
