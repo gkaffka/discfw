@@ -105,7 +105,8 @@ void state_flush(void);
 enum content_kind { CK_MUSIC, CK_BOOK, CK_PODCAST };
 enum content_kind content_kind_of(const char *uri);
 void positions_init(void);
-void positions_observe(struct mpd_connection *c, const char *uri, int pos_s, int dur_s, enum play_state st);
+void positions_observe(struct mpd_connection *c, const char *uri, int sid, int pos_s, int dur_s, enum play_state st,
+		       bool pos_known);
 void positions_save_current(int pos_s);
 int positions_get(const char *uri);
 void positions_save(const char *uri, int pos_s, int dur_s);

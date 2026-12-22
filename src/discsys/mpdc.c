@@ -111,7 +111,10 @@ void mpdc_refresh(bool player)
 	struct mpd_status *s;
 	enum play_state prev = sys.play;
 	static int last_song = -2;
-	int song;
+	int song, song_id;
+	int vol = 0;
+	int elapsed = 0;
+	bool err;
 
 	if (!c || !(s = mpd_run_status(c))) {
 		mpdc_report("status");
@@ -131,9 +134,10 @@ void mpdc_refresh(bool player)
 		sys.play = PS_UNKNOWN;
 	}
 	song = mpd_status_get_song_id(s);
-	int vol = mpd_status_get_volume(s);
-	int elapsed = mpd_status_get_elapsed_ms(s);
-	bool err = mpd_status_get_error(s) != NULL;
+	song_id = song;
+	vol = mpd_status_get_volume(s);
+	elapsed = mpd_status_get_elapsed_ms(s);
+	err = mpd_status_get_error(s) != NULL;
 	mpd_status_free(s);
 	if (vol >= 0 && vol != sys.volume && sys.outputs_enabled == 1)
 		volume_on_mixer(vol);
@@ -149,13 +153,21 @@ void mpdc_refresh(bool player)
 
 		bt_position(elapsed);
 		if (song) {
-			positions_observe(c, mpd_song_get_uri(song), elapsed / 1000,
-					  (int)(mpd_song_get_duration_ms(song) / 1000), sys.play);
+			unsigned id = mpd_song_get_id(song);
+			/* The status and the song come from two separate
+			 * requests; when a queue change slips between them the
+			 * elapsed time belongs to another track. The song is
+			 * the newer side, so trust its identity but treat the
+			 * position as unknown. */
+			bool mixed = song_id >= 0 && (unsigned)song_id != id;
+
+			positions_observe(c, mpd_song_get_uri(song), (int)id, elapsed / 1000,
+					  (int)(mpd_song_get_duration_ms(song) / 1000), sys.play, !mixed);
 			mpd_song_free(song);
 		} else if (mpd_connection_get_error(c) != MPD_ERROR_SUCCESS) {
 			mpdc_report("current_song");
 		} else {
-			positions_observe(c, NULL, 0, 0, sys.play);
+			positions_observe(c, NULL, -1, 0, 0, sys.play, true);
 		}
 	}
 }
@@ -299,6 +311,18 @@ static void schedule_retry(void)
 }
 
 #define HEARTBEAT_S 600
+#define POLL_MS 1000
+
+/* The idle connection occasionally stops delivering events (seen as missed
+ * track changes under load). The poll keeps the player state, positions and
+ * Bluetooth metadata fresh even when the idle loop goes quiet. */
+static gboolean on_poll(gpointer data)
+{
+	(void)data;
+	if (mpdc_connected())
+		mpdc_refresh(true);
+	return G_SOURCE_CONTINUE;
+}
 
 static gboolean on_heartbeat(gpointer data)
 {
@@ -323,5 +347,6 @@ static gboolean on_heartbeat(gpointer data)
 void mpdc_init(void)
 {
 	try_connect(NULL);
+	g_timeout_add(POLL_MS, on_poll, NULL);
 	g_timeout_add_seconds(HEARTBEAT_S, on_heartbeat, NULL);
 }

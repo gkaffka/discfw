@@ -19,6 +19,9 @@
 #define POS_MAX 512
 #define POS_MIN_S 10	  /* positions below this count as "not started" */
 #define POS_END_MARGIN_S 15 /* within this of the end counts as "finished" */
+#define RESTORE_WINDOW_S 5	/* resume only while the track is this young */
+#define RESTORE_RETRIES 3	/* then give up: a file that refuses to seek
+				   (broken stream) must not be hammered */
 #define SAVE_DELAY_S 10
 
 struct pos_entry {
@@ -38,9 +41,51 @@ static guint save_src;
 static bool dirty;
 
 static char *cur_uri;
+static int cur_sid = -1;
 static int cur_pos_s, cur_dur_s;
 static enum play_state cur_state = PS_UNKNOWN;
 static bool restore_armed;
+static int restore_tries;
+static guint restore_src;
+
+/* MPD cannot seek until the decoder opened the file, which can lag the play
+ * command. While the resume window is open, keep trying on a timer: steady
+ * playback emits no events, so an observation alone would never retry. */
+static gboolean restore_retry(gpointer data)
+{
+	struct mpd_connection *c;
+	struct mpd_status *st;
+	int pos, saved;
+
+	(void)data;
+	if (!restore_armed || !cur_uri || cur_state != PS_PLAY)
+		return G_SOURCE_REMOVE;
+	if (!(c = mpdc()) || !(st = mpd_run_status(c))) {
+		mpdc_report("status");
+		return G_SOURCE_REMOVE;
+	}
+	pos = (int)(mpd_status_get_elapsed_ms(st) / 1000);
+	mpd_status_free(st);
+	if (pos > RESTORE_WINDOW_S) {
+		restore_armed = false;
+		return G_SOURCE_REMOVE;
+	}
+	saved = positions_get(cur_uri);
+	if (saved >= POS_MIN_S && (cur_dur_s == 0 || saved < cur_dur_s - POS_END_MARGIN_S) &&
+	    mpd_run_seek_current(c, saved, false)) {
+		restore_armed = false;
+		restore_tries = 0;
+		logmsg(LOG_INFO, "positions: resume %s at %ds", cur_uri, saved);
+		return G_SOURCE_REMOVE;
+	}
+	if (++restore_tries >= RESTORE_RETRIES) {
+		restore_armed = false;
+		restore_tries = 0;
+		logmsg(LOG_WARNING, "positions: resume %s gave up after %d seeks", cur_uri, RESTORE_RETRIES);
+		return G_SOURCE_REMOVE;
+	}
+	return G_SOURCE_CONTINUE;
+}
 
 static bool first_component_is(const char *uri, const char *name)
 {
@@ -253,26 +298,38 @@ void positions_save_current(int pos_s)
 		positions_save(cur_uri, pos_s, cur_dur_s);
 }
 
-void positions_observe(struct mpd_connection *c, const char *uri, int pos_s, int dur_s, enum play_state st)
+void positions_observe(struct mpd_connection *c, const char *uri, int sid, int pos_s, int dur_s, enum play_state st,
+		       bool pos_known)
 {
-	bool new_uri = !cur_uri || !uri || strcmp(cur_uri, uri);
+	/* The song id changes whenever the track is queued again, so a replay
+	 * of the same file counts as a new track while a seek does not. */
+	bool new_track = uri ? sid != cur_sid : cur_uri != NULL;
 	enum play_state prev = cur_state;
-	bool entering_play = st == PS_PLAY && prev != PS_PLAY;
 
-	if (new_uri) {
+	if (new_track) {
 		if (cur_uri && cur_pos_s >= POS_MIN_S)
 			positions_save(cur_uri, cur_pos_s, cur_dur_s);
 		g_free(cur_uri);
 		cur_uri = uri ? g_strdup(uri) : NULL;
+		cur_sid = uri ? sid : -1;
 		cur_pos_s = 0;
 		cur_dur_s = uri ? dur_s : 0;
+		/* Every fresh track gets a resume chance, whether playback
+		 * started from a stop or the queue moved on seamlessly. */
+		restore_armed = true;
+		restore_tries = 0;
 	} else {
 		cur_dur_s = dur_s;
 	}
-	if ((st == PS_PLAY || st == PS_PAUSE) && pos_s > 0)
+	if (pos_known && (st == PS_PLAY || st == PS_PAUSE) && pos_s > 0)
 		cur_pos_s = pos_s;
 
-	if (cur_uri && content_kind_of(cur_uri) != CK_MUSIC) {
+	/* Save the progress of the track that is already under way. A track
+	 * that just appeared (new_track) has no progress yet, and a mixed
+	 * snapshot (pos_known off) carries another track's elapsed time:
+	 * saving either would store a bogus position and can delete the
+	 * restored one. */
+	if (!new_track && pos_known && cur_uri && content_kind_of(cur_uri) != CK_MUSIC) {
 		if (st == PS_PAUSE)
 			positions_save(cur_uri, pos_s, dur_s);
 		else if (st == PS_STOP && prev != PS_STOP && prev != PS_UNKNOWN)
@@ -281,16 +338,22 @@ void positions_observe(struct mpd_connection *c, const char *uri, int pos_s, int
 			positions_save(cur_uri, pos_s, dur_s); /* seeks while playing land here */
 	}
 
-	if (entering_play)
-		restore_armed = true;
-	if (restore_armed && st == PS_PLAY) {
+	if (restore_armed && st == PS_PLAY && cur_uri) {
 		int saved = positions_get(cur_uri);
+		int at = pos_known ? pos_s : 0;
 
-		restore_armed = false;
-		if (c && cur_uri && saved >= POS_MIN_S && pos_s <= 2 &&
-		    (cur_dur_s == 0 || saved < cur_dur_s - POS_END_MARGIN_S) &&
-		    mpd_run_seek_current(c, saved, false))
-			logmsg(LOG_INFO, "positions: resume %s at %ds", cur_uri, saved);
+		if (at > RESTORE_WINDOW_S) {
+			restore_armed = false; /* already listening, don't yank */
+		} else if (saved >= POS_MIN_S && (cur_dur_s == 0 || saved < cur_dur_s - POS_END_MARGIN_S)) {
+			if (c && mpd_run_seek_current(c, saved, false)) {
+				restore_armed = false;
+				logmsg(LOG_INFO, "positions: resume %s at %ds", cur_uri, saved);
+			} else if (!restore_src) {
+				restore_src = g_timeout_add(500, restore_retry, NULL);
+			}
+		} else {
+			restore_armed = false;
+		}
 	}
 	if (!cur_uri)
 		restore_armed = false;
