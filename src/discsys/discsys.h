@@ -119,7 +119,7 @@ struct mpd_connection *mpdc(void);
 bool mpdc_ok(void);
 bool mpdc_connected(void);
 void mpdc_report(const char *what);
-void mpdc_refresh(bool player);
+void mpdc_refresh(bool player, bool mixer);
 void mpdc_apply_order(void);
 void mpdc_apply_replaygain(void);
 void mpdc_apply_crossfade(void);
