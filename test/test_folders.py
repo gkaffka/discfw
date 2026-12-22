@@ -5,6 +5,7 @@ import pytest
 
 from harness.clients import Mpd
 from harness.ui import PAUSE, PLAY
+from harness.util import until
 
 pytestmark = pytest.mark.ui
 
@@ -12,7 +13,9 @@ pytestmark = pytest.mark.ui
 TOP = ["Alpha Band", "Beta Duo", "Cue Artist", "Délta Ünicode", "Folders", "Gamma Solo", "Long", "Various Artists"]
 FIRST_LIGHT = [f"Alpha Band/First Light/{f}" for f in
                ("01 Dawn.flac", "02 Morning Road.flac", "03 High Noon.flac", "04 Dusk.flac")]
-DIR_MENU = ["Play", "Shuffle", "Add to queue", "Create playlist", "Add to playlist…", "Rescan folder", "Path"]
+DIR_MENU = ["Play", "Shuffle", "Add to queue", "Create playlist", "Add to playlist…", "Rescan folder", "Mark as…", "Path"]
+# The SD card root has no relative path, so it offers no mark action.
+ROOT_MENU = [m for m in DIR_MENU if m != "Mark as…"]
 FILE_MENU = ["Play from here", "Add to queue", "Path"]
 ONCE = pytest.mark.stack(settings={"play.order": "once"})
 
@@ -99,7 +102,7 @@ def test_title_menu_items(stack, ui):
     assert ui.state()["modalt"] == "First Light"
     ui.back()
     ui.folder(stack.music)
-    assert title_menu(ui) == DIR_MENU
+    assert title_menu(ui) == ROOT_MENU
     assert ui.state()["modalt"] == "SD card"
 
 
@@ -166,7 +169,7 @@ def test_title_add_to_loaded_playlist(stack, ui, mpd):
     pick(ui, "Play")
     first_light(stack, ui)
     items = title_menu(ui)
-    assert items == [*DIR_MENU[:5], 'Add to "Mix"', *DIR_MENU[5:6], "Go to playing track", "Path"]
+    assert items == [*DIR_MENU[:5], 'Add to "Mix"', *DIR_MENU[5:7], "Go to playing track", "Path"]
     n = ui.state()["toastn"]
     pick(ui, 'Add to "Mix"')
     assert ui.wait_toast(n)["toast"] == 'Added 4 to "Mix"'
@@ -230,7 +233,7 @@ def test_title_go_to_playing_track(stack, ui, mpd):
     mpd.cmd("play 0")
     ui.goto("folders")
     ui.wait(lambda s: s["title"] == "Long Song", what="song in UI")
-    assert title_menu(ui) == [*DIR_MENU[:-1], "Go to playing track", "Path"]
+    assert title_menu(ui) == [*ROOT_MENU[:-1], "Go to playing track", "Path"]
     pick(ui, "Go to playing track")
     assert ui.state()["view"] == f"{stack.music}/Long"
     assert [r.text for r in ui.rows().items if r.active] == ["Long Song.flac"]
@@ -242,6 +245,30 @@ def test_playing_folder_is_marked_active(stack, ui, mpd):
     ui.goto("folders")
     ui.wait(lambda s: s["title"] == "Long Song", what="song in UI")
     assert [r.text for r in ui.rows().items if r.active] == ["Long"]
+
+
+def test_folder_mark_as_audiobooks(stack, ui, dsys):
+    ui.folder(f"{stack.music}/Alpha Band")
+    ui.holdt("First Light")
+    st = ui.state()
+    assert (st["modalk"], st["modalt"]) == ("menu", "First Light")
+    assert "Mark as…" in texts(ui)
+    n = ui.state()["toastn"]
+    pick(ui, "Mark as…")
+    st = ui.state()
+    assert (st["modalk"], st["modalt"]) == ("pick", "Mark folder as")
+    assert texts(ui) == ["Nothing (music)", "Audiobooks", "Podcasts"]
+    pick(ui, "Audiobooks")
+    assert ui.wait_toast(n)["toast"] == "Marked as audiobooks"
+    until(lambda: dsys.get("lib.audiobooks_dir") == "Alpha Band/First Light", "setting saved", timeout=10)
+    ui.holdt("First Light")
+    assert "Marked as Audiobooks…" in texts(ui)
+    pick(ui, "Marked as Audiobooks…")
+    assert texts(ui) == ["Nothing (music)", "Audiobooks", "Podcasts"]
+    n = ui.state()["toastn"]
+    pick(ui, "Nothing (music)")
+    assert ui.wait_toast(n)["toast"] == "Mark cleared"
+    until(lambda: dsys.get("lib.audiobooks_dir") == "", "setting cleared", timeout=10)
 
 
 @ONCE

@@ -18,6 +18,7 @@ ROOT = [("playback", "Playback"), ("audio", "Audio"), ("display", "Display"), ("
         ("bluetooth", "Bluetooth"), ("time", "Time"), ("system", "System"), ("about", "About")]
 OFF_WORDS = ("after", "when", "0 = off")
 SLEEP_LABELS = ["Off", "15 min", "30 min", "45 min", "1 hour", "1.5 hours", "2 hours"]
+CONTENT_DIRS = ("lib.audiobooks_dir", "lib.podcasts_dir")
 
 
 def load_schema():
@@ -58,6 +59,8 @@ def pages_with(kind, skip=()):
 def value_text(e, val):
     if e["key"] == "time.zone":
         return val
+    if e["key"] in CONTENT_DIRS:
+        return val or "None"
     if e["type"] == "bool":
         return "On" if val == "1" else "Off"
     if e["type"] == "int":
@@ -75,6 +78,10 @@ def value_text(e, val):
 
 def shows(sub, expected):
     return sub == expected or (len(expected.encode()) >= 159 and len(sub.encode()) >= 150 and expected.startswith(sub))
+
+
+def texts(ui):
+    return ui.rows().texts()
 
 
 def row(ui, label):
@@ -255,12 +262,12 @@ def test_int_rows_edit(stack, ui, dsys, page):
         wait_row(ui, label, value_text(e, str(cur)))
 
 
-@pytest.mark.parametrize("page", pages_with("str", {"time.zone"}))
+@pytest.mark.parametrize("page", pages_with("str", ("time.zone", *CONTENT_DIRS)))
 def test_string_rows_type(stack, ui, dsys, page):
     open_enabled(ui, dsys, page)
     for e in entries(page, "str"):
         key, label = e["key"], e["label"]
-        if key == "time.zone":
+        if key == "time.zone" or key in CONTENT_DIRS:
             continue
         cur = dsys.get(key)
         new = "Mine=TITLE / ALBUM" if key == "pl.sort_presets" else "Disc test 7"
@@ -279,6 +286,26 @@ def test_string_rows_type(stack, ui, dsys, page):
         assert sets_since(stack, mark, key) == []
         assert dsys.get(key) == new
         dsys.set(key, cur)
+
+
+@pytest.mark.parametrize("page", ["library"])
+def test_content_dir_rows(stack, ui, dsys, page):
+    open_enabled(ui, dsys, page)
+    for key, label in (("lib.audiobooks_dir", "Audiobooks folder"), ("lib.podcasts_dir", "Podcasts folder")):
+        wait_row(ui, label, "None")
+        st = open_row(ui, label)
+        assert (st["modalk"], st["modalt"]) == ("menu", label)
+        assert texts(ui) == ["Choose in Folders…", "Clear"]
+        ui.back()
+        assert ui.state()["modal"] == 0
+
+    dsys.set("lib.audiobooks_dir", "Media/Books")
+    wait_row(ui, "Audiobooks folder", "Media/Books")
+    mark = stack.watch.mark()
+    open_row(ui, "Audiobooks folder")
+    ui.tap_row("Clear")
+    assert wait_set(stack, "lib.audiobooks_dir", mark) == ""
+    wait_row(ui, "Audiobooks folder", "None")
 
 
 @pytest.mark.parametrize("key", [e["key"] for e in SCHEMA if e["type"] == "str" and "password" in e["key"] and e["page"]])

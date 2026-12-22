@@ -95,6 +95,8 @@ const struct set_def set_defs[] = {
 	B("eq.bt_per_device", "1", "", "Equalizer per Bluetooth device"),
 
 	E("lib.scan", "card", "manual=Manual|card=When the card changes|mount=On every mount", "library", "Scan library"),
+	S("lib.audiobooks_dir", "", "library", "Audiobooks folder"),
+	S("lib.podcasts_dir", "", "library", "Podcasts folder"),
 	B("lib.scan_after_usb", "1", "library", "Scan after USB storage", .cap = "storage"),
 	E("lib.artist_tag", "albumartist", "artist=Artist|albumartist=Album artist", "library", "Artist list by"),
 	E("lib.playlist_sort", "folder", "folder=Folder order|tags=Tags (disc, track)", "library", "New playlist order"),

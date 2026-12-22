@@ -1,6 +1,7 @@
 #include "discsys.h"
 
 #include <disc/paths.h>
+#include <disc/settings.h>
 #include <mpd/client.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -46,13 +47,30 @@ static bool first_component_is(const char *uri, const char *name)
 	return strcspn(uri, "/") == strlen(name) && !strncasecmp(uri, name, strlen(name));
 }
 
+/* The configured folder is a path relative to the music root; a track matches
+ * when the uri equals it or lives below it (case-insensitive, so "Books" also
+ * covers a card that stores it as "books"). */
+static bool dir_matches(const char *uri, const char *key)
+{
+	const char *dir = set_get(key);
+	size_t n = dir ? strlen(dir) : 0;
+
+	while (n && dir[n - 1] == '/')
+		n--;
+	return n && !strncasecmp(uri, dir, n) && (!uri[n] || uri[n] == '/');
+}
+
 enum content_kind content_kind_of(const char *uri)
 {
 	if (!uri)
 		return CK_MUSIC;
-	if (first_component_is(uri, "audiobooks") || first_component_is(uri, "audiobook"))
+	if (dir_matches(uri, "lib.audiobooks_dir") ||
+	    (set_is_default("lib.audiobooks_dir") &&
+	     (first_component_is(uri, "audiobooks") || first_component_is(uri, "audiobook"))))
 		return CK_BOOK;
-	if (first_component_is(uri, "podcasts") || first_component_is(uri, "podcast"))
+	if (dir_matches(uri, "lib.podcasts_dir") ||
+	    (set_is_default("lib.podcasts_dir") &&
+	     (first_component_is(uri, "podcasts") || first_component_is(uri, "podcast"))))
 		return CK_PODCAST;
 	return CK_MUSIC;
 }
