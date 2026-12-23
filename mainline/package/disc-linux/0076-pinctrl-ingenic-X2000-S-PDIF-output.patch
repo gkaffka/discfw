@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Wed, 23 Dec 2026 19:00:00 +0100
+Subject: [PATCH] pinctrl: ingenic: X2000 S/PDIF output
+
+The transmitter of the audio system comes out on PC14, as function 2.
+---
+--- a/drivers/pinctrl/pinctrl-ingenic.c
++++ b/drivers/pinctrl/pinctrl-ingenic.c
+@@ -2941,6 +2941,7 @@
+ static int x2000_i2s3_data_tx3_pins[] = { 0x06, };
+ static int x2000_i2s3_clk_tx_pins[] = { 0x10, 0x02, };
+ static int x2000_i2s3_sysclk_tx_pins[] = { 0x00, };
++static int x2000_spdif_out_pins[] = { 0x4e, };
+ static int x2000_dmic_if0_pins[] = { 0x54, 0x55, };
+ static int x2000_dmic_if1_pins[] = { 0x56, };
+ static int x2000_dmic_if2_pins[] = { 0x57, };
+@@ -3103,6 +3104,7 @@
+ 	INGENIC_PIN_GROUP("i2s3-data-tx3", x2000_i2s3_data_tx3, 2),
+ 	INGENIC_PIN_GROUP("i2s3-clk-tx", x2000_i2s3_clk_tx, 2),
+ 	INGENIC_PIN_GROUP("i2s3-sysclk-tx", x2000_i2s3_sysclk_tx, 2),
++	INGENIC_PIN_GROUP("spdif-out", x2000_spdif_out, 2),
+ 	INGENIC_PIN_GROUP("dmic-if0", x2000_dmic_if0, 0),
+ 	INGENIC_PIN_GROUP("dmic-if1", x2000_dmic_if1, 0),
+ 	INGENIC_PIN_GROUP("dmic-if2", x2000_dmic_if2, 0),
+@@ -3206,6 +3208,7 @@
+ 	"i2s3-data-tx0", "i2s3-data-tx1", "i2s3-data-tx2", "i2s3-data-tx3",
+ 	"i2s3-clk-tx", "i2s3-sysclk-tx",
+ };
++static const char *x2000_spdif_groups[] = { "spdif-out", };
+ static const char *x2000_dmic_groups[] = {
+ 	"dmic-if0", "dmic-if1", "dmic-if2", "dmic-if3",
+ };
+@@ -3264,6 +3267,7 @@
+ 	INGENIC_PIN_FUNCTION("i2s1", x2000_i2s1),
+ 	INGENIC_PIN_FUNCTION("i2s2", x2000_i2s2),
+ 	INGENIC_PIN_FUNCTION("i2s3", x2000_i2s3),
++	INGENIC_PIN_FUNCTION("spdif", x2000_spdif),
+ 	INGENIC_PIN_FUNCTION("dmic", x2000_dmic),
+ 	INGENIC_PIN_FUNCTION("cim", x2000_cim),
+ 	INGENIC_PIN_FUNCTION("lcd", x2000_lcd),

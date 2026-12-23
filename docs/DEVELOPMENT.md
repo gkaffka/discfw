@@ -357,7 +357,7 @@ Reason: FiiO's kernel removes all other functions from a configuration with `uac
 
 ### S/PDIF
 
-With `audio.spdif` on, MPD plays to `hw:0,4` (DMA4 → `LO2_MUX`) at 24-bit and ≤ 192 kHz. discd keeps the internal DAC powered down.
+With `audio.spdif` on, MPD plays to `hw:0,4` (DMA4 → `LO2_MUX`) at 24-bit and ≤ 192 kHz. On Linux 7.4, the device is `hw:0,1` (DMA2). discd keeps the internal DAC powered down.
 
 Reason: this is the same as the stock firmware. The 3.5 mm jack carries S/PDIF while the DAC amplifiers are off.
 
@@ -719,6 +719,7 @@ The test scripts are in `/usr/libexec/discfw-test/` on the player. Their source 
 | `lyricstest.sh LIST [OUT]` | plays each URI in LIST and prints the lyrics that discui found: lines, synced, source, encoding, lookup ms. Changes the queue. |
 | `hwprobe.sh` | read-only hardware overview |
 | `msctest.sh` | USB mass storage together with the serial port, from a RAM disk. Run it detached. It removes its changes automatically. |
+| `spdiftest.sh [SECONDS] [RATE...]` | S/PDIF output, on both kernels. Plays a quiet tone at each rate. Checks the DMA pace, the clock, the transmitter and that the DACs stay off. Disconnect headphones first. |
 | `usbdactest.sh [URI]` | the external USB DAC, over SSH. Asks you to connect and disconnect the DAC. Checks the role, the 5 V, the sound card, the routing, the rate, the volume, the pause on loss and the battery current. |
 | `airplaytest.sh` | AirPlay receiver mode over SSH, with a Mac: services, ports, session, PCM rate and pace, volumes, battery current |
 | `rtptest.sh [SOAK_MIN]` | RTP receiver mode over SSH, with a Linux PC: services, UDP ports, stream, PCM rate and pace, hold and resume, battery current. With SOAK_MIN, it also shows the counters of the receiver every minute and checks that no underruns occur. |

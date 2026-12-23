@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Wed, 23 Dec 2026 19:01:00 +0100
+Subject: [PATCH] clk: ingenic: x2000: the S/PDIF clock
+
+The S/PDIF transmitter and receiver take the clock of one of the four I2S
+dividers.
+---
+--- a/drivers/clk/ingenic/x2000-cgu.c
++++ b/drivers/clk/ingenic/x2000-cgu.c
+@@ -52,6 +52,7 @@
+ #define CGU_REG_I2S1CDR		0x7c
+ #define CGU_REG_I2S2CDR		0x84
+ #define CGU_REG_I2S3CDR		0x8c
++#define CGU_REG_AUDIOCR		0xac
+ #define CGU_REG_MACTXCDR1	0xdc
+ 
+ /* bits within the CPCCR register */
+@@ -937,6 +938,12 @@
+ 	[X2000_CLK_BAIC1] = X2000_GATE("baic1", X2000_CLK_I2S1, CGU_REG_CLKGR1, 9),
+ 	[X2000_CLK_BAIC2] = X2000_GATE("baic2", X2000_CLK_I2S2, CGU_REG_CLKGR1, 10),
+ 	[X2000_CLK_BAIC3] = X2000_GATE("baic3", X2000_CLK_I2S3, CGU_REG_CLKGR1, 11),
++	[X2000_CLK_SPDIF] = {
++		"spdif", CGU_CLK_MUX | CGU_CLK_GATE,
++		.parents = { X2000_CLK_I2S0, X2000_CLK_I2S1, X2000_CLK_I2S2, X2000_CLK_I2S3 },
++		.mux = { CGU_REG_AUDIOCR, 3, 2 },
++		.gate = { CGU_REG_CLKGR1, 14 },
++	},
+ };
+ 
+ static void __init x2000_cgu_init(struct device_node *np)
+--- a/include/dt-bindings/clock/ingenic,x2000-cgu.h
++++ b/include/dt-bindings/clock/ingenic,x2000-cgu.h
+@@ -101,5 +101,6 @@
+ #define X2000_CLK_BAIC1		85
+ #define X2000_CLK_BAIC2		86
+ #define X2000_CLK_BAIC3		87
++#define X2000_CLK_SPDIF		88
+ 
+ #endif /* __DT_BINDINGS_CLOCK_INGENIC_X2000_CGU_H__ */

@@ -1,0 +1,109 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Wed, 23 Dec 2026 19:03:00 +0100
+Subject: [PATCH] MIPS: ingenic: Snowsky Disc: S/PDIF output
+
+PCM 1 of the sound card, on PC14 and the 3.5 mm jack. The pin keeps the
+drive strength (7) that the vendor kernel gave it.
+---
+--- a/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts
++++ b/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts
+@@ -159,11 +159,23 @@
+ 		vin-supply = <&dac_amp1>;
+ 	};
+ 
+-	/* one I2S line, both DACs on it: one link, two codecs */
++	/* on the 3.5 mm jack, next to the DACs' outputs, which are off while it is used */
++	spdif_out: spdif-out {
++		compatible = "linux,spdif-dit";
++		#sound-dai-cells = <0>;
++
++		port {
++			spdif_out_ep: endpoint {
++				remote-endpoint = <&cpu_spdif_ep>;
++			};
++		};
++	};
++
++	/* one I2S line, both DACs on it: one link, two codecs; and S/PDIF */
+ 	sound {
+ 		compatible = "audio-graph-card2";
+ 		label = "Disc";
+-		links = <&cpu_port>;
++		links = <&cpu_port>, <&cpu_spdif_port>;
+ 		widgets = "Headphone", "Headphones";
+ 		routing =
+ 			"Headphones", "L HPOUTA",
+@@ -250,6 +262,11 @@
+ 		groups = "i2s3-clk-tx", "i2s3-data-tx0";
+ 	};
+ 
++	pins_spdif: spdif {
++		function = "spdif";
++		groups = "spdif-out";
++	};
++
+ 	pins_pwm1: pwm1 {
+ 		function = "pwm1";
+ 		groups = "pwm1-c";
+@@ -523,24 +540,38 @@
+ 	status = "okay";
+ };
+ 
+-/* BAIC3 to the DACs, fed by AS-DMA channel 3; the I2S clock divides EPLL */
++/* BAIC3 to the DACs and the S/PDIF transmitter; their clocks divide EPLL */
+ &audio {
+ 	pinctrl-names = "default";
+-	pinctrl-0 = <&pins_i2s3>;
+-	clocks = <&cgu X2000_CLK_AUDIO>, <&cgu X2000_CLK_BAIC3>;
+-	clock-names = "aic", "baic";
+-	assigned-clocks = <&cgu X2000_CLK_I2S3>;
+-	assigned-clock-parents = <&cgu X2000_CLK_EPLL>;
++	pinctrl-0 = <&pins_i2s3>, <&pins_spdif>;
++	clocks = <&cgu X2000_CLK_AUDIO>, <&cgu X2000_CLK_BAIC3>, <&cgu X2000_CLK_SPDIF>;
++	clock-names = "aic", "baic", "spdif";
++	assigned-clocks = <&cgu X2000_CLK_I2S3>, <&cgu X2000_CLK_I2S2>, <&cgu X2000_CLK_SPDIF>;
++	assigned-clock-parents = <&cgu X2000_CLK_EPLL>, <&cgu X2000_CLK_EPLL>, <&cgu X2000_CLK_I2S2>;
+ 	ingenic,baic = <3>;
+ 	status = "okay";
+ 
+-	cpu_port: port {
+-		bitclock-master;
+-		frame-master;
+-		format = "i2s";
++	ports {
++		#address-cells = <1>;
++		#size-cells = <0>;
++
++		cpu_port: port@0 {
++			reg = <0>;
++			bitclock-master;
++			frame-master;
++			format = "i2s";
+ 
+-		cpu_ep: endpoint {
+-			remote-endpoint = <&mcodec0_ep>;
++			cpu_ep: endpoint {
++				remote-endpoint = <&mcodec0_ep>;
++			};
++		};
++
++		cpu_spdif_port: port@1 {
++			reg = <1>;
++
++			cpu_spdif_ep: endpoint {
++				remote-endpoint = <&spdif_out_ep>;
++			};
+ 		};
+ 	};
+ };
+--- a/arch/mips/configs/snowsky_disc_defconfig
++++ b/arch/mips/configs/snowsky_disc_defconfig
+@@ -149,6 +149,7 @@
+ CONFIG_SND_SOC=y
+ CONFIG_SND_X2000_SOC_AS=y
+ CONFIG_SND_SOC_CS43130=y
++CONFIG_SND_SOC_SPDIF=y
+ CONFIG_SND_SOC_SIMPLE_AMPLIFIER=y
+ CONFIG_SND_SIMPLE_CARD=y
+ CONFIG_SND_AUDIO_GRAPH_CARD2=y
