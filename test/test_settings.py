@@ -60,7 +60,7 @@ def value_text(e, val):
     if e["key"] == "time.zone":
         return val
     if e["key"] in CONTENT_DIRS:
-        return val or "None"
+        return val if val and val != "none" else "None"
     if e["type"] == "bool":
         return "On" if val == "1" else "Off"
     if e["type"] == "int":
@@ -299,12 +299,12 @@ def test_content_dir_rows(stack, ui, dsys, page):
         ui.back()
         assert ui.state()["modal"] == 0
 
-    dsys.set("lib.audiobooks_dir", "Media/Books")
-    wait_row(ui, "Audiobooks folder", "Media/Books")
+    dsys.set("lib.audiobooks_dir", "Alpha Band")
+    wait_row(ui, "Audiobooks folder", "Alpha Band")
     mark = stack.watch.mark()
     open_row(ui, "Audiobooks folder")
     ui.tap_row("Clear")
-    assert wait_set(stack, "lib.audiobooks_dir", mark) == ""
+    assert wait_set(stack, "lib.audiobooks_dir", mark) == "none"
     wait_row(ui, "Audiobooks folder", "None")
 
 

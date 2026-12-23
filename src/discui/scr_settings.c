@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/sysinfo.h>
@@ -659,7 +660,7 @@ static void row(void *ctx, int idx, struct vrow *r)
 			snprintf(r->sub, sizeof(r->sub), "%s", set_get("time.zone"));
 		else if (content_dir_key(set_defs[s->def].key)) {
 			const char *v = set_get(set_defs[s->def].key);
-			snprintf(r->sub, sizeof(r->sub), "%s", v[0] ? v : "None");
+			snprintf(r->sub, sizeof(r->sub), "%s", v[0] && strcasecmp(v, "none") ? v : "None");
 		} else
 			value_text(&set_defs[s->def], r->sub, sizeof(r->sub));
 		if (!strcmp(set_defs[s->def].key, "ui.accent")) {
@@ -752,7 +753,7 @@ static void content_dir_menu(int idx, void *ctx)
 		arg[strlen(arg) + 1] = 0;
 		nav_push(&scr_folders, arg);
 	} else if (idx == 1) {
-		sysc_set(ctx, "");
+		sysc_set(ctx, "none");
 	}
 }
 

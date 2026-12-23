@@ -87,7 +87,8 @@ static bool dir_matches(const char *uri, const char *key)
 
 	while (n && dir[n - 1] == '/')
 		n--;
-	return n && !strncasecmp(uri, dir, n) && (!uri[n] || uri[n] == '/');
+	/* "none" is the explicit clear: never matches, and no fallback either */
+	return n && strcasecmp(dir, "none") && !strncasecmp(uri, dir, n) && (!uri[n] || uri[n] == '/');
 }
 
 enum content_kind content_kind_of(const char *uri)
@@ -273,8 +274,37 @@ void positions_on_card(int hash)
 		g_hash_table_remove_all(table);
 		logmsg(LOG_INFO, "positions: card changed, dropped %d entries", n);
 		mark_dirty();
+		/* The current track belongs to the old card: forget it, or the
+		 * next save would write its position into the empty table (and
+		 * a same-path file on the new card would resume there). */
+		g_free(cur_uri);
+		cur_uri = NULL;
+		cur_sid = -1;
+		cur_pos_s = 0;
+		cur_dur_s = 0;
+		last_elapsed_s = 0;
+		restore_armed = false;
+		if (hb_src) {
+			g_source_remove(hb_src);
+			hb_src = 0;
+		}
 	}
 	card_hash = hash;
+}
+
+/* Folders plays files that are not in the MPD database under a file:// uri
+ * with the absolute path. The key is always the path relative to the music
+ * root, so both forms share one position. */
+static char *uri_key(const char *uri)
+{
+	const char *root = disc_music_root();
+	size_t rn = strlen(root);
+
+	if (uri && !strncmp(uri, "file://", 7))
+		uri += 7;
+	if (uri && !strncmp(uri, root, rn) && uri[rn] == '/')
+		uri += rn + 1;
+	return g_strdup(uri ? uri : "");
 }
 
 void positions_observe(struct mpd_connection *c, const char *uri, int sid, int pos_s, int dur_s, enum play_state st,
@@ -282,7 +312,8 @@ void positions_observe(struct mpd_connection *c, const char *uri, int sid, int p
 {
 	/* The song id changes whenever the track is queued again, so a replay
 	 * of the same file counts as a new track while a seek does not. */
-	bool new_track = uri ? sid != cur_sid : cur_uri != NULL;
+	char *key = uri ? uri_key(uri) : NULL;
+	bool new_track = key ? sid != cur_sid : cur_uri != NULL;
 	enum play_state prev = cur_state;
 
 	(void)c;
@@ -290,7 +321,8 @@ void positions_observe(struct mpd_connection *c, const char *uri, int sid, int p
 		if (cur_uri && cur_pos_s >= POS_MIN_S)
 			positions_save(cur_uri, cur_pos_s, cur_dur_s);
 		g_free(cur_uri);
-		cur_uri = uri ? g_strdup(uri) : NULL;
+		cur_uri = key;
+		key = NULL;
 		cur_sid = uri ? sid : -1;
 		cur_pos_s = 0;
 		cur_dur_s = uri ? dur_s : 0;
@@ -302,6 +334,7 @@ void positions_observe(struct mpd_connection *c, const char *uri, int sid, int p
 	} else {
 		cur_dur_s = dur_s;
 	}
+	g_free(key);
 	if (pos_known && (st == PS_PLAY || st == PS_PAUSE) && pos_s > 0) {
 		cur_pos_s = pos_s;
 		last_elapsed_s = pos_s;
@@ -312,8 +345,11 @@ void positions_observe(struct mpd_connection *c, const char *uri, int sid, int p
 	 * that just appeared (new_track) has no progress yet, and a mixed
 	 * snapshot (pos_known off) carries another track's elapsed time:
 	 * saving either would store a bogus position and can delete the
-	 * restored one. */
-	if (!new_track && pos_known && cur_uri && content_kind_of(cur_uri) != CK_MUSIC) {
+	 * restored one. While a restore is armed the current track must not
+	 * be saved either: its first observation (a pause at 0 after a
+	 * resume-seek to 0, say) would delete the position about to be
+	 * restored. */
+	if (!new_track && !restore_armed && pos_known && cur_uri && content_kind_of(cur_uri) != CK_MUSIC) {
 		if (st == PS_PAUSE)
 			positions_save(cur_uri, pos_s, dur_s);
 		else if (st == PS_STOP && prev != PS_STOP && prev != PS_UNKNOWN)
@@ -341,6 +377,12 @@ void positions_observe(struct mpd_connection *c, const char *uri, int sid, int p
 	}
 	if (!cur_uri)
 		restore_armed = false;
+
+	/* Stop then play of the same track: the song id does not change, so
+	 * arm here or the restart would lose the position. After the save
+	 * block, so the stop itself still saves. */
+	if (st == PS_STOP && prev != PS_STOP)
+		restore_armed = true;
 
 	/* The heartbeat runs only while a book or a podcast plays, and saves
 	 * the calculated position: no request to MPD. */

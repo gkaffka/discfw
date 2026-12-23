@@ -124,7 +124,7 @@ def test_marked_folder_saves_positions(stack):
 @pytest.mark.parametrize("stack", ["plain"], indirect=True)
 def test_cleared_folder_stops_saving(stack):
     stack.sys.set("lib.audiobooks_dir", "Media/Books")
-    stack.sys.set("lib.audiobooks_dir", "")
+    stack.sys.set("lib.audiobooks_dir", "none")
 
     mpd = stack.mpd
     play(mpd, NESTED)
@@ -134,3 +134,19 @@ def test_cleared_folder_stops_saving(stack):
     mpd.wait(lambda s: s["state"] == "pause", what="paused")
     time.sleep(1.5)
     assert saved_pos(stack, NESTED) == 0
+
+
+@pytest.mark.parametrize("stack", ["std"], indirect=True)
+def test_none_disables_standard_folder(stack):
+    # Explicit clear beats the built-in name fallback and auto-detection.
+    stack.sys.set("lib.audiobooks_dir", "none")
+    assert stack.sys.get("lib.audiobooks_dir") == "none"
+
+    mpd = stack.mpd
+    play(mpd, BOOK)
+    mpd.cmd("seekcur 12")
+    mpd.wait(lambda s: elapsed(s) >= 11, what="book at ~12s")
+    mpd.cmd("pause 1")
+    mpd.wait(lambda s: s["state"] == "pause", what="paused")
+    time.sleep(1.5)
+    assert saved_pos(stack, BOOK) == 0
