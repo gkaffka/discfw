@@ -28,10 +28,19 @@
 #define FIRST_WINDOW_MS 300
 #define WINDOW_MS 1000
 #define LOG_EVERY_MS 60000
+#define HOST_RATE_MS 20
+
+#define rate_elem(v)                                                          \
+	do {                                                                  \
+		snd_ctl_elem_value_alloca(v);                                 \
+		snd_ctl_elem_value_set_interface(*(v), SND_CTL_ELEM_IFACE_PCM); \
+		snd_ctl_elem_value_set_name(*(v), "Capture Rate");            \
+	} while (0)
 
 static const unsigned rates[] = { 32000, 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000 };
 
 static snd_pcm_t *cap, *play;
+static snd_ctl_t *rate_ctl;
 static volatile sig_atomic_t quit;
 
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
@@ -87,6 +96,33 @@ static int find_card(void)
 			return card;
 	}
 	return -1;
+}
+
+static snd_ctl_t *open_rate_ctl(int card)
+{
+	snd_ctl_elem_value_t *v;
+	snd_ctl_t *ctl;
+	char dev[16];
+
+	snprintf(dev, sizeof(dev), "hw:%d", card);
+	if (snd_ctl_open(&ctl, dev, SND_CTL_READONLY) < 0)
+		return NULL;
+	rate_elem(&v);
+	if (snd_ctl_elem_read(ctl, v) < 0) {
+		snd_ctl_close(ctl);
+		return NULL;
+	}
+	return ctl;
+}
+
+static unsigned host_rate(void)
+{
+	snd_ctl_elem_value_t *v;
+
+	if (!rate_ctl)
+		return 0;
+	rate_elem(&v);
+	return snd_ctl_elem_read(rate_ctl, v) == 0 ? snap(snd_ctl_elem_value_get_integer(v, 0)) : 0;
 }
 
 static unsigned kernel_rate(void)
@@ -342,6 +378,8 @@ int main(void)
 	pthread_condattr_t ca;
 	pthread_t th;
 	int card;
+	long long host_rate_at = 0;
+	unsigned hosts = 0;
 
 	openlog("discuac", LOG_PERROR, LOG_DAEMON);
 	signal(SIGTERM, on_signal);
@@ -356,6 +394,7 @@ int main(void)
 		sleep(2);
 		return 1;
 	}
+	rate_ctl = open_rate_ctl(card);
 	while (!quit) {
 		struct timespec ts;
 		snd_pcm_sframes_t n = 0;
@@ -392,6 +431,15 @@ int main(void)
 				stop();
 			continue;
 		}
+		if (t - host_rate_at >= HOST_RATE_MS) {
+			hosts = host_rate();
+			host_rate_at = t;
+		}
+		if (rate_ctl) {
+			m = hosts;
+			if (!m && !play)
+				continue;
+		}
 		if (!play || id != cur_stream) {
 			unsigned r = m ? m : kernel_rate();
 			if (t < retry_at)
@@ -408,6 +456,8 @@ int main(void)
 		write_frames(n);
 	}
 	stop();
+	if (rate_ctl)
+		snd_ctl_close(rate_ctl);
 	pthread_join(th, NULL);
 	snd_pcm_close(cap);
 	return 0;

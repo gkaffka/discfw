@@ -1,8 +1,10 @@
 #!/bin/sh
 # One gadget per boot mode (/run/discfw.mode), built once and never rebuilt.
 # FiiO's kernel drops every other function from a config with uac2, so USB DAC is uac2 alone (no serial shell).
+# On Linux 7.4 the host picks the rate from c_srate; its volume and mute controls would do nothing.
 # It is never unbound: unbinding while the host streams can crash the kernel; the watchdog reset follows anyway.
 C=/sys/kernel/config/usb_gadget
+. /usr/lib/discfw/kernel.sh
 ROLE=/sys/class/usb_role/13500000.otg_new-role-switch/role
 M=/run/discfw.mode
 mode=$(cat $M 2>/dev/null)
@@ -52,10 +54,19 @@ usbdac() {
 	echo "USB DAC" > $G/configs/c.1/strings/0x409/configuration
 	echo 3 > $F/c_chmask
 	echo 4 > $F/c_ssize
-	echo 44100 > $F/c_srate
-	echo 3 > $F/p_chmask
-	echo 2 > $F/p_ssize
-	echo 48000 > $F/p_srate
+	if [ "$KERNEL" = mainline ]; then
+		echo 44100,48000,88200,96000,176400,192000,352800,384000 > $F/c_srate
+		echo adaptive > $F/c_sync
+		echo 0 > $F/c_volume_present
+		echo 0 > $F/c_mute_present
+		echo 0 > $F/p_chmask
+		echo 16 > $F/req_number
+	else
+		echo 44100 > $F/c_srate
+		echo 3 > $F/p_chmask
+		echo 2 > $F/p_ssize
+		echo 48000 > $F/p_srate
+	fi
 	ln -s $F $G/configs/c.1/
 }
 

@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Wed, 23 Dec 2026 12:20:00 +0100
+Subject: [PATCH] usb: typec: fusb302: PD 3.0 messages on the AW35615
+
+The Awinic AW35615 has the registers of the FUSB302 and two more. It
+passes PD 3.0 messages on only with EN_PD3_MSG set.
+
+From the ROCKNIX distribution's patch for its SM6115 devices, limited to
+the AW35615.
+
+Link: https://github.com/ROCKNIX/distribution/blob/next/projects/ROCKNIX/devices/SM6115/patches/linux/0059-fusb302-enable-pd-3-0-message-support-on-aw35615.patch
+---
+--- a/Documentation/devicetree/bindings/usb/fcs,fusb302.yaml
++++ b/Documentation/devicetree/bindings/usb/fcs,fusb302.yaml
+@@ -11,7 +11,11 @@
+ 
+ properties:
+   compatible:
+-    const: fcs,fusb302
++    oneOf:
++      - const: fcs,fusb302
++      - items:
++          - const: awinic,aw35615
++          - const: fcs,fusb302
+ 
+   reg:
+     maxItems: 1
+--- a/drivers/usb/typec/tcpm/fusb302.c
++++ b/drivers/usb/typec/tcpm/fusb302.c
+@@ -405,6 +405,16 @@
+ 	ret = fusb302_enable_tx_auto_retries(chip, FUSB_REG_CONTROL3_N_RETRIES_3);
+ 	if (ret < 0)
+ 		return ret;
++	if (device_is_compatible(chip->dev, "awinic,aw35615")) {
++		ret = fusb302_i2c_set_bits(chip, FUSB_REG_CONTROL4,
++					   FUSB_REG_CONTROL4_EN_PAR_CFG);
++		if (ret < 0)
++			return ret;
++		ret = fusb302_i2c_set_bits(chip, FUSB_REG_CONTROL5,
++					   FUSB_REG_CONTROL5_EN_PD3_MSG);
++		if (ret < 0)
++			return ret;
++	}
+ 	ret = fusb302_init_interrupt(chip);
+ 	if (ret < 0)
+ 		return ret;
+--- a/drivers/usb/typec/tcpm/fusb302_reg.h
++++ b/drivers/usb/typec/tcpm/fusb302_reg.h
+@@ -69,6 +69,10 @@
+ #define FUSB_REG_CONTROL3_N_RETRIES_2		(0x4)
+ #define FUSB_REG_CONTROL3_N_RETRIES_1		(0x2)
+ #define FUSB_REG_CONTROL3_AUTO_RETRY		BIT(0)
++#define FUSB_REG_CONTROL4			0x10	/* AW35615 only */
++#define FUSB_REG_CONTROL4_EN_PAR_CFG		BIT(1)
++#define FUSB_REG_CONTROL5			0x11	/* AW35615 only */
++#define FUSB_REG_CONTROL5_EN_PD3_MSG		BIT(0)
+ #define FUSB_REG_MASK				0x0A
+ #define FUSB_REG_MASK_VBUSOK			BIT(7)
+ #define FUSB_REG_MASK_ACTIVITY			BIT(6)

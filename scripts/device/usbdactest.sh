@@ -5,7 +5,7 @@
 # Changes playback and the volume; audio.pause_usb_loss is restored at the end.
 URI=${1:-}
 M="mpc -h /run/mpd.sock"
-ROLE=/sys/class/usb_role/13500000.otg_new-role-switch/role
+ROLE=$(ls /sys/class/usb_role/*/role | head -1)
 pass=0
 fail=0
 
@@ -67,7 +67,7 @@ fi
 discfw set audio.pause_usb_loss 1 > /dev/null
 prompt "Unplug the USB DAC while it plays"
 wait_for usbstate off 900 "DAC gone"
-check "role device" "$(role)" device
+[ "$(role)" != host ] && ok "role not host" || bad "role not host" host
 [ "$(vbus)" != otg ] && ok "5 V off" || bad "5 V off" "vbus otg"
 wait_for mstate paused 3 "paused (audio.pause_usb_loss=1)"
 echo "    output now $(out)"

@@ -1,0 +1,176 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Wed, 23 Dec 2026 12:10:00 +0100
+Subject: [PATCH] regulator: add the SGMicro SGM41513 USB boost
+
+The boost converter of this battery charger supplies VBUS while the USB
+port is a source. Register it as a regulator. The charge settings stay as
+they are: on the FiiO Snowsky Disc, user space controls the charge.
+---
+--- /dev/null
++++ b/Documentation/devicetree/bindings/regulator/sgmicro,sgm41513.yaml
+@@ -0,0 +1,45 @@
++# SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/regulator/sgmicro,sgm41513.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: SGMicro SGM41513 battery charger with a USB boost converter
++
++maintainers:
++  - Oleg Antonyan <oleg.b.antonyan@gmail.com>
++
++properties:
++  compatible:
++    const: sgmicro,sgm41513
++
++  reg:
++    maxItems: 1
++
++  usb-otg-vbus:
++    type: object
++    $ref: regulator.yaml#
++    unevaluatedProperties: false
++    description: The boost converter, which supplies VBUS from the battery.
++
++required:
++  - compatible
++  - reg
++
++additionalProperties: false
++
++examples:
++  - |
++    i2c {
++      #address-cells = <1>;
++      #size-cells = <0>;
++
++      charger@1a {
++        compatible = "sgmicro,sgm41513";
++        reg = <0x1a>;
++
++        usb-otg-vbus {
++          regulator-name = "usb-otg-vbus";
++        };
++      };
++    };
+--- a/drivers/regulator/Kconfig
++++ b/drivers/regulator/Kconfig
+@@ -1519,6 +1519,15 @@
+ 	help
+ 	  This driver supports SGMicro SGM3804 dual-output voltage regulator.
+ 
++config REGULATOR_SGM41513
++	tristate "SGMicro SGM41513 USB boost regulator"
++	depends on I2C && OF
++	select REGMAP_I2C
++	help
++	  This driver supports the boost converter of the SGMicro SGM41513
++	  battery charger, which supplies VBUS while the USB port is a
++	  source. It leaves the charge settings alone.
++
+ config REGULATOR_SKY81452
+ 	tristate "Skyworks Solutions SKY81452 voltage regulator"
+ 	depends on MFD_SKY81452
+--- a/drivers/regulator/Makefile
++++ b/drivers/regulator/Makefile
+@@ -175,6 +175,7 @@
+ obj-$(CONFIG_REGULATOR_SC2730) += sc2730-regulator.o
+ obj-$(CONFIG_REGULATOR_SC2731) += sc2731-regulator.o
+ obj-$(CONFIG_REGULATOR_SGM3804) += sgm3804-regulator.o
++obj-$(CONFIG_REGULATOR_SGM41513) += sgm41513-regulator.o
+ obj-$(CONFIG_REGULATOR_SKY81452) += sky81452-regulator.o
+ obj-$(CONFIG_REGULATOR_SLG51000) += slg51000-regulator.o
+ obj-$(CONFIG_REGULATOR_SPACEMIT_P1) += spacemit-p1.o
+--- /dev/null
++++ b/drivers/regulator/sgm41513-regulator.c
+@@ -0,0 +1,88 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * SGMicro SGM41513 battery charger: its boost converter as the VBUS supply
++ */
++
++#include <linux/bits.h>
++#include <linux/err.h>
++#include <linux/i2c.h>
++#include <linux/module.h>
++#include <linux/regmap.h>
++#include <linux/regulator/driver.h>
++#include <linux/regulator/of_regulator.h>
++
++#define SGM41513_REG_CTRL	0x01
++#define SGM41513_OTG_CONFIG	BIT(5)
++#define SGM41513_CHG_CONFIG	BIT(4)
++#define SGM41513_MODE_MASK	(SGM41513_OTG_CONFIG | SGM41513_CHG_CONFIG)
++
++static const struct regmap_config sgm41513_regmap_config = {
++	.reg_bits = 8,
++	.val_bits = 8,
++	.max_register = 0x0f,
++};
++
++static const struct regulator_ops sgm41513_vbus_ops = {
++	.enable = regulator_enable_regmap,
++	.disable = regulator_disable_regmap,
++	.is_enabled = regulator_is_enabled_regmap,
++};
++
++static const struct regulator_desc sgm41513_vbus_desc = {
++	.name = "usb-otg-vbus",
++	.of_match = "usb-otg-vbus",
++	.type = REGULATOR_VOLTAGE,
++	.owner = THIS_MODULE,
++	.ops = &sgm41513_vbus_ops,
++	.fixed_uV = 5000000,
++	.n_voltages = 1,
++	.enable_reg = SGM41513_REG_CTRL,
++	.enable_mask = SGM41513_MODE_MASK,
++	.enable_val = SGM41513_OTG_CONFIG,
++	.disable_val = SGM41513_CHG_CONFIG,
++};
++
++static int sgm41513_probe(struct i2c_client *client)
++{
++	struct regulator_config config = { .dev = &client->dev };
++	struct regulator_dev *rdev;
++	unsigned int ctrl;
++	int ret;
++
++	config.regmap = devm_regmap_init_i2c(client, &sgm41513_regmap_config);
++	if (IS_ERR(config.regmap))
++		return PTR_ERR(config.regmap);
++
++	ret = regmap_read(config.regmap, SGM41513_REG_CTRL, &ctrl);
++	if (ret)
++		return dev_err_probe(&client->dev, ret, "no answer\n");
++
++	/* a boost that the previous kernel left on would look like a source on the port */
++	if (ctrl & SGM41513_OTG_CONFIG) {
++		ret = regmap_update_bits(config.regmap, SGM41513_REG_CTRL,
++					 SGM41513_MODE_MASK, SGM41513_CHG_CONFIG);
++		if (ret)
++			return ret;
++	}
++
++	rdev = devm_regulator_register(&client->dev, &sgm41513_vbus_desc, &config);
++	return PTR_ERR_OR_ZERO(rdev);
++}
++
++static const struct of_device_id sgm41513_of_match[] = {
++	{ .compatible = "sgmicro,sgm41513" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, sgm41513_of_match);
++
++static struct i2c_driver sgm41513_driver = {
++	.driver = {
++		.name = "sgm41513-regulator",
++		.of_match_table = sgm41513_of_match,
++	},
++	.probe = sgm41513_probe,
++};
++module_i2c_driver(sgm41513_driver);
++
++MODULE_DESCRIPTION("SGMicro SGM41513 USB boost regulator");
++MODULE_LICENSE("GPL");

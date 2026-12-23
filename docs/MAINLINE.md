@@ -31,11 +31,14 @@ An image without these files boots only the stock kernel. To go back to the stoc
 
 ## How it works
 
-- **Kernel:** kernel.org v7.4 with 69 patches in `mainline/package/disc-linux/`. The platform code comes from [datel-os/k1-linux](https://github.com/datel-os/k1-linux), a kernel for the Creality K1, which also has an X2000. The build stops if the kernel configuration lacks an option that the shared user space needs (`DEVMEM`, `COMPAT_32BIT_TIME`, `SQUASHFS_LZO`, `MIPS_O32_FP64_SUPPORT`, `MTD_BLOCK_BBT_RO`).
+- **Kernel:** kernel.org v7.4 with 75 patches in `mainline/package/disc-linux/`. The platform code comes from [datel-os/k1-linux](https://github.com/datel-os/k1-linux), a kernel for the Creality K1, which also has an X2000. The build stops if the kernel configuration lacks an option that the shared user space needs (`DEVMEM`, `COMPAT_32BIT_TIME`, `SQUASHFS_LZO`, `MIPS_O32_FP64_SUPPORT`, `MTD_BLOCK_BBT_RO`).
 - **NAND:** a mainline SFC driver from the HiBy R1 (X1600) work, with support for the XT26G02C. Each partition gave the same bytes as on the stock kernel. The user data (UBIFS on UBI) mounted read-write. `mtdblock_bbt_ro` gives the bad-block-skipping block devices of the stock kernel, so `/fiio` (mtd4), `discflash` and `disc-verify` work on both kernels.
 - **Audio:** a new `x2000-as` ASoC driver (AS-DMA → BAIC3) with fractional I2S clocks, and the mainline `cs43130` driver in dual-mono mode. The rates from 32 kHz to 384 kHz played correctly. discd sets the volume and the filter through the ALSA controls of the 2 chips; the codec driver powers them down 5 s after a stream.
 - **Display and input:** new drivers for the X2000 DPU, the MIPI DSI glue, the ST77916 panel and the PWM backlight. Touch uses `cst816x`, and the buttons use `gpio-keys` (no hardware gestures: discsys times presses itself).
 - **Radios:** `brcmfmac` and `hci_uart` are modules of the image. `S35radio` loads them after it checks FiiO's Wi-Fi calibration and Bluetooth patch in `/fiio`. The Cypress firmware comes from linux-firmware.
+- **USB-C port:** the mainline `fusb302` driver and `tcpm` control the AW35615 (patches 0072 to 0074). `tcpm` sets the role of the USB controller. A small regulator driver (patch 0071) turns the 5 V output of the SGM41513 charger on and off. It does not change the charge settings: discd controls the charge on both kernels.
+- **USB DAC, keyboard, mouse and hub:** these work without manual commands. Patch 0075 corrects the sound of a USB DAC with packed 24-bit audio at 44.1 kHz. The USB controller reads only from addresses that are a multiple of 4 bytes. Many packets of this format start at other addresses, so the patch copies them to a correct address.
+- **USB storage and USB DAC modes:** these modes use the mainline gadget functions (patch 0070). In USB DAC mode, the PC sets one of 8 rates from 44.1 kHz to 384 kHz, and `discuac` reads this rate from the kernel.
 - **Power:** the 2 CPU threads, cpufreq from 200 MHz to 1200 MHz, and clocks and power rails off when idle. The battery current was approximately 85 mA when idle with the screen off and Wi-Fi on. The RTC keeps FiiO's marker, so both kernels read the same clock.
 
 ## One user space, two kernels
@@ -47,13 +50,12 @@ The programs and scripts find out at run time which kernel runs:
 - discd sets the charger through I2C and reads the jacks through `/dev/mem`, the same on both kernels. The 7.4 fuel gauge driver uses the stock name `cw221X-bat`, so discd reads the same files.
 - discsys and discui find the keys and the touch panel by the input device name: `x2000_key` and `cst816t` on the stock kernel, `gpio-keys` and `Hynitron…` on Linux 7.4. The player's own buttons send FiiO's gesture codes on the stock kernel and plain key codes on Linux 7.4; discsys reads both.
 - The screen sleeps through FiiO's ioctls when `/dev/lcd_st77916` exists, else through a framebuffer blank.
+- discd reads the USB-C port from `typec_state` of FiiO's driver on the stock kernel, and from `/sys/class/typec/port0` and the USB role on Linux 7.4. On Linux 7.4, only `tcpm` sets the role and the 5 V output. When discd refuses a device, it sets the port to `sink` for 30 s and then looks at the port again.
 - On Linux 7.4, `S15mainline` writes the features that the kernel lacks to `/run/discfw.missing`. On the stock kernel, there is no such file. Their settings read as their defaults, and the UI hides their rows and modes.
 
 ## Missing on Linux 7.4
 
 - S/PDIF output.
-- USB host (external USB DAC, keyboard, storage): the kernel has it, but there is no driver for the USB-C chip, so nothing turns on the 5 V output and the host role. Done by hand (`i2cset -y 2 0x1a 0x01 0x26`, then `host` to `/sys/class/usb_role/13500000.otg-role-switch/role`), a FiiO KA5 played at all its rates up to 768 kHz.
-- The USB storage and USB DAC modes: the kernel has no mass-storage or UAC2 gadget function.
 - The `wideband` DAC filter.
 
 ## FiiO files on Linux 7.4
@@ -99,7 +101,7 @@ When Linux 7.4 does not need the 2 files, it does not use mtd4. These parts are 
    - The microSD card on repeated cold boots.
    - The Power button in the rescue shell.
    - Rescue only after a watchdog reset.
-4. The stock kernel still runs first and sets up the charger, the fuel gauge and the USB-C chip. To remove the stock kernel from the chain, 7.4 must have support for the battery profile of the fuel gauge and for the USB-C chip. Also, 7.4 must be written to mtd1. The writer of the flasher app can be the base for that write. Mask-ROM mode is still available to go back.
+4. The stock kernel still runs first and sets up the charger and the fuel gauge. To remove the stock kernel from the chain, 7.4 must have support for the battery profile of the fuel gauge. Also, 7.4 must be written to mtd1. The writer of the flasher app can be the base for that write. Mask-ROM mode is still available to go back.
 5. **The fast wake of the screen increases the battery current.** The time from the Power button to the backlight is now approximately 0.3 s. It was approximately 2 s before patches 0065 to 0069. The panel now keeps its power while the screen is off, as on the stock kernel.
 
    These are the median battery currents from 2026-12-21. The screen and Wi-Fi were off, and there was no playback:
@@ -124,6 +126,18 @@ When Linux 7.4 does not need the 2 files, it does not use mtd4. These parts are 
    Do not change the sequence of patches 0067 and 0068. An earlier version sent the sleep command after the DPU stopped, and it turned off the DSI host. The panel then pulsed in sleep mode, and a wake took approximately 10 s.
 6. Not done: long playback tests, skip stress tests, and a suspend policy in user space.
 7. In the 7.4 device tree, the hardware random number generator is disabled.
+8. **USB, checked on 2026-12-23.** The KA5 and the USB storage mode also worked after a boot from NAND. The other checks used a kernel in RAM. These worked:
+   - A FiiO KA5 at 10 rates from 44.1 kHz to 768 kHz, after 5 connections in sequence, and with the KA5 connected during the boot.
+   - A hub with a keyboard and a mouse.
+   - The USB storage mode (approximately 20 MB/s) and the USB DAC mode at its 8 rates.
+
+   With no device connected, the USB-C driver did not change the battery current (57 mA with the screen and Wi-Fi off).
+
+   These were not checked: a hub with a charger, a phone, a disk, a USB DAC behind a hub, and a USB DAC with only full speed.
+
+   After the player refuses a device, the subsequent device can wait up to 30 s for its power. The port cannot find a disconnection while its 5 V output is off, so the player looks at the port each 30 s.
+
+   The kernel log can show `Couldn't set host mode` at a connection. The connection works after this message.
 
 ## Build and work on it
 

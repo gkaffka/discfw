@@ -260,7 +260,9 @@ Reason: when discd opens the nodes, the driver runs the full init.
 - The main thread opens `disc` (or `disc_spdif24`, `disc_spdif176`, `disc_spdif192`) at the measured rate.
 - The main thread drops or repeats single frames to keep 30 ms in the buffer. This corrects a drift of up to 500 ppm.
 
-Reason: the kernel guesses the rate of the PC incorrectly, so `discuac` measures it. To open the DAC at a new rate takes approximately 200 ms. At 384 kHz, this is longer than the buffer of the gadget lasts. Measured: 3 % CPU at 384 kHz. The clock of the test PC was 244 ppm fast at 44.1 and 48 kHz.
+On Linux 7.4, the PC selects the rate, and the gadget sound card shows it in the control `Capture Rate`. If this control exists, `discuac` reads it each 20 ms and does not use the measured rate.
+
+Reason: the stock kernel guesses the rate of the PC incorrectly, so `discuac` measures it. To open the DAC at a new rate takes approximately 200 ms. At 384 kHz, this is longer than the buffer of the gadget lasts. Measured: 3 % CPU at 384 kHz. The clock of the test PC was 244 ppm fast at 44.1 and 48 kHz.
 
 ### Output routing
 
@@ -289,6 +291,8 @@ In Player mode only, discd (`usbhost.c`) does these steps every 250 ms (1 tick):
 - On a detach, discd sets the role to `device` and turns off the 5 V (`_IO('I',0x29)`).
 - If the device is not a sound card, or no sound card comes in 10 s, discd sets the role to `device`. The 5 V stays off until you disconnect the device.
 - discsys sends the volume (`usbvol`) and keeps MPD at 100. discd sets the control in dB with the curve of the internal DAC.
+
+On Linux 7.4, `tcpm` in the kernel sets the role and the 5 V, and discd only reads the role. The other differences are in [MAINLINE.md](MAINLINE.md#one-user-space-two-kernels).
 
 Reasons:
 
@@ -347,7 +351,7 @@ Reason: this gives the stock formats without a full ffmpeg.
 |---|---|
 | Player, Bluetooth receiver, AirPlay receiver, RTP receiver | ACM (device class `0xef/02/01`, IAD). Thus Windows binds its built-in `usbser.sys`. |
 | USB storage | ACM + `mass_storage` on `/dev/mmcblk0` |
-| USB DAC | `uac2` only. `discuac` sends its audio to the internal DAC. |
+| USB DAC | `uac2` only. `discuac` sends its audio to the internal DAC. On Linux 7.4, the gadget has 8 fixed rates and no volume control. |
 
 Reason: FiiO's kernel removes all other functions from a configuration with `uac2`. Also, it is not safe to unbind `uac2` during a stream. Thus `S14usbgadget` builds each gadget one time for each boot, and a mode change occurs through a restart. `S13data` reads `mode.next` one time. If `mode.next` is not there, it reads `mode.default`.
 

@@ -20,7 +20,7 @@ rm -rf "$S"
 mkdir -p "$S"
 if [ -n "$KB" ]; then
 	cp -a "$HERE/../board/disc/rootfs-overlay/." "$S/"
-	for f in bin/busybox usr/sbin/discd usr/bin/discui; do
+	for f in bin/busybox usr/sbin/discd usr/sbin/discsys usr/bin/discctl usr/bin/discuac usr/bin/discui; do
 		mkdir -p "$S/${f%/*}"
 		cp "$T/$f" "$S/$f"
 	done

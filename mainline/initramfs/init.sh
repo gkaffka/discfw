@@ -51,5 +51,9 @@ mount -t overlay -o lowerdir=/lower,upperdir=/upper/u,workdir=/upper/w overlay /
 [ -x /newroot/sbin/init ] || stay "no init in the rootfs"
 log "rootfs $(head -1 /newroot/etc/discfw-release)"
 watchdog -T 20 -t 5 /dev/watchdog
+# S14usbgadget builds the gadget of the boot mode, as at a boot from NAND
+echo > $G/UDC
+rm $G/configs/c.1/acm.usb0
+rmdir $G/configs/c.1/strings/0x409 $G/configs/c.1 $G/functions/acm.usb0 $G/strings/0x409 $G
 for d in dev proc sys; do mount --move /$d /newroot/$d; done
 exec switch_root /newroot /sbin/init

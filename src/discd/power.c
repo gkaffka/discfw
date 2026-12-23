@@ -1,4 +1,5 @@
 #include "power.h"
+#include "usbhost.h"
 
 #include <disc/kv.h>
 #include <disc/settings.h>
@@ -13,7 +14,6 @@
 #include <unistd.h>
 
 #define GAUGE "/sys/class/power_supply/cw221X-bat/"
-#define TYPEC_STATE "/sys/bus/i2c/devices/2-0022/control/typec_state"
 #define CHARGER_BUS "/dev/i2c-2"
 #define CHARGER_DEV "/dev/sgm41513"
 #define CHARGER_CHARGE_MODE _IO('I', 0x29)
@@ -226,7 +226,7 @@ void power_status(struct kvbuf *b, bool full)
 		kv_int(b, "cycles", read_int(GAUGE "cycle_count", -1));
 		read_str(GAUGE "health", s, sizeof(s));
 		kv_str(b, "health", s);
-		read_str(TYPEC_STATE, s, sizeof(s));
+		usbhost_typec(s, sizeof(s));
 		kv_str(b, "typec", s);
 		kv_int(b, "ichg", ichg == ICHG_REDUCED ? 600 : 1320);
 	}

@@ -1,0 +1,111 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Wed, 23 Dec 2026 12:50:00 +0100
+Subject: [PATCH] usb: dwc2: host: copy unaligned isochronous OUT packets
+
+The controller reads from dword-aligned addresses only. The driver aligns
+the buffer of a URB, but not the packets in it: stereo S24_3LE audio at
+44.1 kHz has packets of 30 and 36 bytes, so half of them start 2 bytes
+off. The driver warned once and the sound was heavily distorted. Copy such
+a packet to an aligned buffer of the endpoint first.
+---
+--- a/drivers/usb/dwc2/hcd.c
++++ b/drivers/usb/dwc2/hcd.c
+@@ -2450,6 +2450,41 @@
+ 	return 0;
+ }
+ 
++/* The packets of one URB can start at any byte, for example 24-bit audio */
++static int dwc2_bounce_isoc_out(struct dwc2_hsotg *hsotg, struct dwc2_qh *qh,
++				struct dwc2_host_chan *chan,
++				struct dwc2_hcd_urb *urb)
++{
++	if (!qh->isoc_buf) {
++		u32 len = qh->maxp * qh->maxp_mult;
++		u8 *buf = kmalloc(len, GFP_ATOMIC | GFP_DMA);
++		dma_addr_t dma;
++
++		if (!buf)
++			return -ENOMEM;
++		dma = dma_map_single(hsotg->dev, buf, len, DMA_TO_DEVICE);
++		if (dma_mapping_error(hsotg->dev, dma)) {
++			kfree(buf);
++			return -ENOMEM;
++		}
++		qh->isoc_buf = buf;
++		qh->isoc_buf_dma = dma;
++		qh->isoc_buf_len = len;
++	}
++
++	if (chan->xfer_len > qh->isoc_buf_len)
++		return -EINVAL;
++
++	dma_sync_single_for_cpu(hsotg->dev, qh->isoc_buf_dma, chan->xfer_len,
++				DMA_TO_DEVICE);
++	memcpy(qh->isoc_buf, urb->buf + (chan->xfer_dma - urb->dma),
++	       chan->xfer_len);
++	dma_sync_single_for_device(hsotg->dev, qh->isoc_buf_dma,
++				   chan->xfer_len, DMA_TO_DEVICE);
++	chan->align_buf = qh->isoc_buf_dma;
++	return 0;
++}
++
+ #define DWC2_USB_DMA_ALIGN 4
+ 
+ static void dwc2_free_dma_aligned_buffer(struct urb *urb)
+@@ -2655,10 +2690,15 @@
+ 			qh->channel = NULL;
+ 			return -ENOMEM;
+ 		}
++	} else if (hsotg->params.host_dma && !hsotg->params.dma_desc_enable &&
++		   chan->ep_type == USB_ENDPOINT_XFER_ISOC &&
++		   !chan->ep_is_in && urb->buf && (chan->xfer_dma & 0x3) &&
++		   !dwc2_bounce_isoc_out(hsotg, qh, chan, urb)) {
++		dev_vdbg(hsotg->dev, "Non-aligned isochronous packet\n");
+ 	} else {
+ 		/*
+-		 * We assume that DMA is always aligned in non-split
+-		 * case or split out case. Warn if not.
++		 * We assume that DMA is always aligned in all other cases.
++		 * Warn if not.
+ 		 */
+ 		WARN_ON_ONCE(hsotg->params.host_dma &&
+ 			     (chan->xfer_dma & 0x3));
+--- a/drivers/usb/dwc2/hcd.h
++++ b/drivers/usb/dwc2/hcd.h
+@@ -281,6 +281,10 @@
+  * @dw_align_buf:       Used instead of original buffer if its physical address
+  *                      is not dword-aligned
+  * @dw_align_buf_dma:   DMA address for dw_align_buf
++ * @isoc_buf:           Used instead of an isochronous OUT packet whose DMA
++ *                      address is not dword-aligned
++ * @isoc_buf_dma:       DMA address for isoc_buf
++ * @isoc_buf_len:       Size of isoc_buf
+  * @qtd_list:           List of QTDs for this QH
+  * @channel:            Host channel currently processing transfers for this QH
+  * @qh_list_entry:      Entry for QH in either the periodic or non-periodic
+@@ -332,6 +336,9 @@
+ 	u16 ntd;
+ 	u8 *dw_align_buf;
+ 	dma_addr_t dw_align_buf_dma;
++	u8 *isoc_buf;
++	dma_addr_t isoc_buf_dma;
++	u32 isoc_buf_len;
+ 	struct list_head qtd_list;
+ 	struct dwc2_host_chan *channel;
+ 	struct list_head qh_list_entry;
+--- a/drivers/usb/dwc2/hcd_queue.c
++++ b/drivers/usb/dwc2/hcd_queue.c
+@@ -1638,6 +1638,12 @@
+ 	else if (hsotg->unaligned_cache && qh->dw_align_buf)
+ 		kmem_cache_free(hsotg->unaligned_cache, qh->dw_align_buf);
+ 
++	if (qh->isoc_buf) {
++		dma_unmap_single(hsotg->dev, qh->isoc_buf_dma,
++				 qh->isoc_buf_len, DMA_TO_DEVICE);
++		kfree(qh->isoc_buf);
++	}
++
+ 	kfree(qh);
+ }
+ 

@@ -14,6 +14,8 @@
 #define ROOT "test/usbhost-root"
 #define CONTROL "/sys/bus/i2c/devices/2-0022/control/"
 #define ROLE "/sys/class/usb_role/13500000.otg_new-role-switch/role"
+#define PORT "/sys/class/typec/port0"
+#define TCPM_ROLE "/sys/class/usb_role/13500000.otg-role-switch/role"
 #define DEVICES "/sys/bus/usb/devices/"
 #define TICK_MS 250
 
@@ -114,6 +116,51 @@ static void unplug_devices(void)
 	del("/proc/asound/card7");
 }
 
+static enum { NOTHING, NEEDS_5V, GIVES_5V, GIVES_5V_AS_DEVICE } plugged;
+static int attaches;
+static long long source_since;
+
+static void tcpm(void)
+{
+	char type[16], role[16];
+	bool source;
+
+	get(PORT "/port_type", type, sizeof(type));
+	get(TCPM_ROLE, role, sizeof(role));
+	source = plugged == NEEDS_5V && !strcmp(type, "dual");
+	if (source || plugged >= GIVES_5V) {
+		if (source && strcmp(role, "host")) {
+			attaches++;
+			source_since = now;
+		}
+		put(PORT "/power_role", source ? "[source] sink\n" : "source [sink]\n");
+		put(PORT "/data_role", plugged == GIVES_5V ? "host [device]\n" : "[host] device\n");
+		put(TCPM_ROLE, plugged == GIVES_5V ? "device" : "host");
+		if (!source || now - source_since >= 6000)
+			put(PORT "-partner/type", "");
+		vbus = source ? VBUS_OTG : 1;
+	} else {
+		put(TCPM_ROLE, "none");
+		del(PORT "-partner");
+		vbus = 0;
+	}
+}
+
+static void run_tcpm(int ms)
+{
+	for (int t = 0; t < ms; t += TICK_MS) {
+		tcpm();
+		now += TICK_MS;
+		usbhost_tick(now);
+	}
+}
+
+static void plug(int what)
+{
+	plugged = what;
+	tcpm();
+}
+
 static void run(int ms)
 {
 	for (int t = 0; t < ms; t += TICK_MS) {
@@ -155,6 +202,157 @@ static void fresh(const char *mode)
 	vbus = 0;
 	boost_offs = 0;
 	usbhost_init(now);
+}
+
+static void fresh_tcpm(const char *mode)
+{
+	CHECK(system("rm -rf " ROOT) == 0);
+	put("/run/discfw.mode", mode);
+	put(PORT "/port_type", "[dual] source sink\n");
+	put(DEVICES "usb1/idVendor", "1d6b\n");
+	put(DEVICES "1-0:1.0/driver/bind", "");
+	boost_offs = attaches = 0;
+	plug(NOTHING);
+	usbhost_init(now);
+}
+
+static const char *port_type(void)
+{
+	static char out[32];
+
+	get(PORT "/port_type", out, sizeof(out));
+	return out;
+}
+
+static void dac(void)
+{
+	put("/proc/asound/card7/usbid", "2972:0055\n");
+	put("/proc/asound/card7/pcm0p", "");
+	put("/proc/asound/card7/id", "KA5\n");
+	put("/sys/class/sound/card7/id", "KA5\n");
+}
+
+static void test_tcpm_dac(void)
+{
+	char typec_text[48];
+
+	fresh_tcpm("player");
+	run_tcpm(2000);
+	CHECK(!strcmp(field("state"), "off"));
+	usbhost_typec(typec_text, sizeof(typec_text));
+	CHECK(!strcmp(typec_text, "Unattached"));
+	plug(NEEDS_5V);
+	run_tcpm(1000);
+	CHECK(!strcmp(field("state"), "host"));
+	CHECK(!strcmp(field("port"), "source"));
+	usbhost_typec(typec_text, sizeof(typec_text));
+	CHECK(!strcmp(typec_text, "source, host"));
+	device("1-1", true);
+	dac();
+	run_tcpm(1000);
+	CHECK(!strcmp(field("state"), "ready"));
+	unplug_devices();
+	plug(NOTHING);
+	run_tcpm(TICK_MS);
+	CHECK(!strcmp(field("state"), "off"));
+	CHECK(!strcmp(port_type(), "dual"));
+	CHECK(attaches == 1 && boost_offs == 0);
+}
+
+static void test_tcpm_pc_and_swapped_hub(void)
+{
+	fresh_tcpm("player");
+	plug(GIVES_5V);
+	run_tcpm(15000);
+	CHECK(!strcmp(field("state"), "off"));
+	plug(NOTHING);
+	run_tcpm(1000);
+	plug(GIVES_5V_AS_DEVICE);
+	device("1-1", true);
+	run_tcpm(15000);
+	CHECK(!strcmp(field("state"), "host"));
+	CHECK(!strcmp(field("port"), "sink"));
+	unplug_devices();
+	run_tcpm(12000);
+	CHECK(!strcmp(field("state"), "unsupported"));
+	CHECK(!strcmp(port_type(), "dual"));
+	plug(NOTHING);
+	run_tcpm(TICK_MS);
+	CHECK(!strcmp(field("state"), "off"));
+	CHECK(boost_offs == 0);
+}
+
+static void test_tcpm_refusal_turns_5v_off_and_retries_quietly(void)
+{
+	fresh_tcpm("player");
+	plug(NEEDS_5V);
+	device("1-1", false);
+	run_tcpm(4000);
+	CHECK(!strcmp(field("state"), "unsupported"));
+	CHECK(!strcmp(port_type(), "sink"));
+	CHECK(vbus == 0 && attaches == 1);
+	for (int i = 0; i < 80; i++) {
+		run_tcpm(1000);
+		CHECK(!strcmp(field("state"), "unsupported"));
+	}
+	CHECK(attaches >= 2 && attaches <= 4);
+	unplug_devices();
+	plug(NOTHING);
+	run_tcpm(40000);
+	CHECK(!strcmp(field("state"), "off"));
+	CHECK(!strcmp(port_type(), "dual"));
+	plug(NEEDS_5V);
+	device("1-1", true);
+	dac();
+	run_tcpm(2000);
+	CHECK(!strcmp(field("state"), "ready"));
+	CHECK(boost_offs == 0);
+}
+
+static void test_tcpm_dac_plugged_during_a_refusal(void)
+{
+	fresh_tcpm("player");
+	plug(NEEDS_5V);
+	device("1-1", false);
+	run_tcpm(4000);
+	CHECK(!strcmp(field("state"), "unsupported"));
+	unplug_devices();
+	device("1-1", true);
+	dac();
+	run_tcpm(40000);
+	CHECK(!strcmp(field("state"), "ready"));
+	unplug_devices();
+	device("1-1", true);
+	run_tcpm(TICK_MS);
+	CHECK(!strcmp(field("state"), "host"));
+}
+
+static void test_tcpm_other_modes_never_give_5v(void)
+{
+	fresh_tcpm("storage");
+	CHECK(!strcmp(port_type(), "sink"));
+	plug(NEEDS_5V);
+	run_tcpm(60000);
+	CHECK(!strcmp(field("state"), "off"));
+	CHECK(attaches == 0 && vbus == 0);
+	plug(GIVES_5V);
+	run_tcpm(5000);
+	CHECK(!strcmp(field("state"), "off"));
+}
+
+static void test_tcpm_restart_keeps_the_dac(void)
+{
+	fresh_tcpm("player");
+	plug(NEEDS_5V);
+	device("1-1", true);
+	dac();
+	run_tcpm(2000);
+	CHECK(!strcmp(field("state"), "ready"));
+	usbhost_init(now);
+	CHECK(!strcmp(field("state"), "ready"));
+	run_tcpm(2000);
+	CHECK(!strcmp(field("state"), "ready"));
+	CHECK(attaches == 1);
 }
 
 static void unplug(void)
@@ -371,6 +569,12 @@ int main(void)
 	test_dac_behind_hub();
 	test_port_role_change();
 	test_restart_keeps_session();
+	test_tcpm_dac();
+	test_tcpm_pc_and_swapped_hub();
+	test_tcpm_refusal_turns_5v_off_and_retries_quietly();
+	test_tcpm_dac_plugged_during_a_refusal();
+	test_tcpm_other_modes_never_give_5v();
+	test_tcpm_restart_keeps_the_dac();
 	CHECK(system("rm -rf " ROOT) == 0);
 	CHECK_DONE();
 }

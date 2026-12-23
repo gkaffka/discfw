@@ -1,0 +1,83 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Wed, 23 Dec 2026 12:30:00 +0100
+Subject: [PATCH] MIPS: ingenic: Snowsky Disc: USB-C port controller and VBUS
+
+The AW35615 finds what is on the USB-C port and sets the role of the USB
+controller; the boost converter of the charger supplies VBUS for a
+device.
+---
+--- a/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts
++++ b/arch/mips/boot/dts/ingenic/fiio-snowsky-disc.dts
+@@ -13,6 +13,7 @@
+ #include <dt-bindings/gpio/gpio.h>
+ #include <dt-bindings/input/input.h>
+ #include <dt-bindings/interrupt-controller/irq.h>
++#include <dt-bindings/usb/pd.h>
+ 
+ #include "x2000.dtsi"
+ 
+@@ -364,13 +365,49 @@
+ 	};
+ };
+ 
+-/* SGM41513 charger at 0x1a (runs on its own), AW35615 Type-C at 0x22 */
+ &i2c2 {
+ 	clock-frequency = <400000>;
+ 	pinctrl-names = "default";
+ 	pinctrl-0 = <&pins_i2c2>;
+ 	status = "okay";
+ 
++	/* user space controls the charge */
++	charger@1a {
++		compatible = "sgmicro,sgm41513";
++		reg = <0x1a>;
++
++		usb_vbus: usb-otg-vbus {
++			regulator-name = "usb-otg-vbus";
++		};
++	};
++
++	/* the PDOs are the stock kernel's, without its PPS */
++	usb-typec@22 {
++		compatible = "awinic,aw35615", "fcs,fusb302";
++		reg = <0x22>;
++		interrupt-parent = <&gpb>;
++		interrupts = <1 IRQ_TYPE_LEVEL_LOW>;
++		vbus-supply = <&usb_vbus>;
++
++		connector {
++			compatible = "usb-c-connector";
++			label = "USB-C";
++			power-role = "dual";
++			try-power-role = "sink";
++			data-role = "dual";
++			self-powered;
++			source-pdos = <PDO_FIXED(5000, 1200, PDO_FIXED_DUAL_ROLE | PDO_FIXED_USB_COMM | PDO_FIXED_DATA_SWAP)>;
++			sink-pdos = <PDO_FIXED(5000, 3000, PDO_FIXED_DUAL_ROLE | PDO_FIXED_USB_COMM | PDO_FIXED_DATA_SWAP)>;
++			op-sink-microwatt = <2500000>;
++
++			port {
++				typec_hs: endpoint {
++					remote-endpoint = <&otg_role>;
++				};
++			};
++		};
++	};
++
+ 	fuel-gauge@64 {
+ 		compatible = "cellwise,cw2217";
+ 		reg = <0x64>;
+@@ -580,6 +617,12 @@
+ 	role-switch-default-mode = "peripheral";
+ 	disable-over-current;
+ 	status = "okay";
++
++	port {
++		otg_role: endpoint {
++			remote-endpoint = <&typec_hs>;
++		};
++	};
+ };
+ 
+ &rtc {

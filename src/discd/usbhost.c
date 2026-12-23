@@ -16,8 +16,10 @@
 #define HW_ROOT ""
 #endif
 
-#define ROLE HW_ROOT "/sys/class/usb_role/13500000.otg_new-role-switch/role"
+#define ROLE_STOCK HW_ROOT "/sys/class/usb_role/13500000.otg_new-role-switch/role"
+#define ROLE_MAINLINE HW_ROOT "/sys/class/usb_role/13500000.otg-role-switch/role"
 #define TYPEC HW_ROOT "/sys/bus/i2c/devices/2-0022/control/"
+#define TCPM HW_ROOT "/sys/class/typec/port0"
 #define USB_DEVICES HW_ROOT "/sys/bus/usb/devices"
 #define CARD_ID "DiscUSB"
 #define MAX_CARDS 8
@@ -27,6 +29,8 @@
 #define UNBOUND_TICKS 2
 #define UNBOUND_MS 2000
 #define NO_DEVICE_MS 10000
+#define PARK_MS 30000
+#define REATTACH_MS 3000
 #define MIN_RANGE_CDB 3000
 #define BAL_CDB 50
 
@@ -39,9 +43,9 @@ static const char *const port_names[] = { "none", "source", "sink" };
 static struct {
 	enum state state;
 	enum port port, seen_port;
-	bool player, changed, hw, rejoin;
+	bool tcpm, player, changed, hw, rejoin, parked, retry;
 	int attach_ticks, unbound_ticks, card, seen_card, stable, ctl_index, volpct;
-	long long since, device_at;
+	long long since, device_at, retry_at;
 	char id[16], name[64], ctl[32];
 } uh = { .card = -1, .seen_card = -1, .volpct = -1 };
 
@@ -70,10 +74,27 @@ static int write_str(const char *path, const char *s)
 	return r;
 }
 
+static const char *role_path(void)
+{
+	return uh.tcpm ? ROLE_MAINLINE : ROLE_STOCK;
+}
+
+/* After an unplug, only the role of the controller goes back; the partner of a source without USB PD appears after 6 s */
+static enum port tcpm_port(void)
+{
+	char role[16], power[32];
+
+	if (!read_line(ROLE_MAINLINE, role, sizeof(role)) || strcmp(role, "host"))
+		return PORT_NONE;
+	return read_line(TCPM "/power_role", power, sizeof(power)) && strstr(power, "[source]") ? PORT_SOURCE : PORT_SINK;
+}
+
 static enum port port_kind(void)
 {
 	char s[48], name[32];
 
+	if (uh.tcpm)
+		return tcpm_port();
 	if (!read_line(TYPEC "typec_state", s, sizeof(s)) || sscanf(s, "%*d %31s", name) != 1)
 		return PORT_NONE;
 	if (!strcmp(name, "AttachedSource"))
@@ -87,12 +108,18 @@ static void set_role(const char *role)
 {
 	char cur[16];
 
-	if (!read_line(ROLE, cur, sizeof(cur)) || !strcmp(cur, role))
+	if (uh.tcpm || !read_line(ROLE_STOCK, cur, sizeof(cur)) || !strcmp(cur, role))
 		return;
-	if (write_str(ROLE, role))
+	if (write_str(ROLE_STOCK, role))
 		syslog(LOG_ERR, "usb role %s: %m", role);
 	else
 		syslog(LOG_INFO, "usb role %s", role);
+}
+
+static void set_port_type(const char *type)
+{
+	if (write_str(TCPM "/port_type", type))
+		syslog(LOG_ERR, "USB-C port type %s: %m", type);
 }
 
 static void set_state(enum state s, long long now)
@@ -114,21 +141,31 @@ static void teardown(const char *why, long long now)
 {
 	if (why)
 		syslog(LOG_INFO, "USB host off: %s", why);
-	set_role("device");
-	if (power_vbus(true) == VBUS_OTG)
-		power_boost_off();
+	if (!uh.tcpm) {
+		set_role("device");
+		if (power_vbus(true) == VBUS_OTG)
+			power_boost_off();
+	}
 	forget_card();
-	uh.rejoin = false;
+	uh.rejoin = uh.parked = uh.retry = false;
 	uh.port = PORT_NONE;
 	set_state(UH_OFF, now);
 }
 
 static void reject(const char *why, long long now)
 {
-	syslog(LOG_WARNING, "USB device not used: %s", why);
-	set_role("device");
-	if (uh.port == PORT_SOURCE)
-		power_boost_off();
+	if (!uh.retry)
+		syslog(LOG_WARNING, "USB device not used: %s", why);
+	if (uh.tcpm && uh.port == PORT_SOURCE) {
+		/* tcpm attaches again when only the 5 V goes off, and as a sink it can't see an unplug */
+		set_port_type("sink");
+		uh.parked = true;
+		uh.retry_at = now + PARK_MS;
+	} else {
+		set_role("device");
+		if (uh.port == PORT_SOURCE)
+			power_boost_off();
+	}
 	forget_card();
 	set_state(UH_REJECT, now);
 }
@@ -268,6 +305,7 @@ static void card_ready(int card, long long now, bool set_vol)
 	if (!read_line(path, uh.name, sizeof(uh.name)) || !uh.name[0])
 		snprintf(uh.name, sizeof(uh.name), "USB DAC");
 	probe_mixer();
+	uh.retry = false;
 	set_state(UH_READY, now);
 	if (set_vol)
 		apply_vol();
@@ -281,7 +319,7 @@ static void host_tick(long long now)
 	bool any, bound;
 	char role[16];
 
-	if (read_line(ROLE, role, sizeof(role)) && strcmp(role, "host"))
+	if (read_line(role_path(), role, sizeof(role)) && strcmp(role, "host"))
 		set_role("host");
 	uh.stable = card >= 0 && card == uh.seen_card ? uh.stable + 1 : 0;
 	uh.seen_card = card;
@@ -314,7 +352,8 @@ static void start(enum port port, long long now)
 		reject("not in player mode", now);
 		return;
 	}
-	syslog(LOG_INFO, "USB host: %s", port == PORT_SINK ? "the port powers the player" : "the player powers the port");
+	if (!uh.retry)
+		syslog(LOG_INFO, "USB host: %s", port == PORT_SINK ? "the port powers the player" : "the player powers the port");
 	set_role("host");
 	forget_card();
 	uh.rejoin = false;
@@ -323,16 +362,44 @@ static void start(enum port port, long long now)
 	set_state(UH_HOST, now);
 }
 
+static void reject_tick(enum port port, long long now)
+{
+	if (uh.tcpm && uh.port == PORT_SOURCE) {
+		if (now < uh.retry_at)
+			return;
+		if (uh.parked) {
+			set_port_type("dual");
+			uh.parked = false;
+			uh.retry_at = now + REATTACH_MS;
+			return;
+		}
+		if (port == PORT_NONE) {
+			teardown(NULL, now);
+		} else {
+			uh.retry = true;
+			start(port, now);
+		}
+		return;
+	}
+	if (port != uh.port)
+		teardown(NULL, now);
+}
+
 void usbhost_init(long long now)
 {
-	enum port port = port_kind();
+	enum port port;
 	char role[16];
 	int card;
 
+	uh.tcpm = access(TCPM "/port_type", F_OK) == 0;
+	uh.parked = uh.retry = false;
 	uh.player = !strcmp(disc_boot_mode(), "player");
+	if (uh.tcpm)
+		set_port_type(uh.player ? "dual" : "sink");
+	port = port_kind();
 	uh.since = uh.device_at = now;
 	if (port != PORT_NONE && uh.player) {
-		if (!read_line(ROLE, role, sizeof(role)) || strcmp(role, "host"))
+		if (!read_line(role_path(), role, sizeof(role)) || strcmp(role, "host"))
 			return;
 		uh.port = uh.seen_port = port;
 		set_state(UH_HOST, now);
@@ -356,7 +423,7 @@ bool usbhost_tick(long long now)
 	case UH_OFF:
 		if (uh.attach_ticks >= ATTACH_TICKS)
 			start(port, now);
-		else if (port == PORT_NONE && power_vbus(false) == VBUS_OTG)
+		else if (!uh.tcpm && port == PORT_NONE && power_vbus(false) == VBUS_OTG)
 			teardown("5 V left on", now);
 		break;
 	case UH_HOST:
@@ -374,16 +441,28 @@ bool usbhost_tick(long long now)
 		}
 		break;
 	case UH_REJECT:
-		if (port != uh.port)
-			teardown(NULL, now);
+		reject_tick(port, now);
 		break;
 	}
 	return uh.changed;
 }
 
+void usbhost_typec(char *out, size_t len)
+{
+	enum port port;
+
+	if (!uh.tcpm) {
+		read_line(TYPEC "typec_state", out, len);
+		return;
+	}
+	port = tcpm_port();
+	snprintf(out, len, "%s", port == PORT_SOURCE ? "source, host" : port == PORT_SINK ? "sink, host" :
+		 access(TCPM "-partner", F_OK) ? "Unattached" : "sink, device");
+}
+
 void usbhost_status(struct kvbuf *b)
 {
-	kv_str(b, "state", state_names[uh.state]);
+	kv_str(b, "state", state_names[uh.retry ? UH_REJECT : uh.state]);
 	kv_str(b, "port", port_names[uh.port]);
 	kv_int(b, "card", uh.card);
 	kv_str(b, "id", uh.id);
