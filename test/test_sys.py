@@ -294,6 +294,41 @@ def test_key_double_and_long_press_skip_tracks(dsys, mpd):
     mpd.wait(lambda s: s.get("song") == "0", what="previous song")
 
 
+def test_spdif_has_its_own_volume(stack, dsys, mpd):
+    def expect(want):
+        until(lambda: dsys.state()["vol"] == str(want), what=f"volume {want}")
+        mpd.wait(lambda s: s.get("volume") == str(want), what=f"MPD volume {want}")
+
+    def to_dac():
+        stack.sys.cmd("bt", "disconnect", "00:11:22:33:44:55")
+        until(lambda: stack.sys.state()["out"] == "dac", what="the DAC output")
+
+    dsys.cmd("vol", 33)
+    dsys.set("audio.spdif", "1")
+    expect(33)
+    dsys.set("audio.spdif", "0")
+    to_dac()
+    dsys.cmd("vol", 45)
+    expect(45)
+    dsys.set("audio.spdif", "1")
+    play_album(mpd)
+    expect(100)
+    dsys.cmd("key", "voldown", "short")
+    expect(98)
+    dsys.cmd("vol", 60)
+    expect(60)
+    dsys.set("audio.spdif", "0")
+    mpd.cmd("next")
+    expect(45)
+    dsys.set("audio.spdif", "1")
+    expect(60)
+    stack.restart_discsys()
+    to_dac()
+    assert stack.sys.state()["vol"] == "60"
+    stack.sys.set("audio.spdif", "0")
+    until(lambda: stack.sys.state()["vol"] == "45", what="headphone volume after a restart")
+
+
 def test_volume_keys_step_by_vol_step(stack, dsys):
     dsys.set("audio.vol_step", "5")
     dsys.cmd("vol", 50)

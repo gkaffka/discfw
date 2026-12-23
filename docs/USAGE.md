@@ -575,7 +575,9 @@ On the player, `/usr/libexec/discfw-test/rtptest.sh [SOAK_MIN]` does the same st
   - To connect an external DAC, use a 3.5 mm to RCA coax cable.
   - Disconnect the headphones first.
   - The internal DAC is off, and the 4.4 mm jack is also silent.
-  - The output is 24-bit, 44.1–192 kHz, at a fixed level. MPD resamples higher rates. The volume does not change the level.
+  - The output is 24-bit, 44.1–192 kHz. MPD resamples higher rates.
+  - S/PDIF has its own volume. It starts at 100 %, and at 100 % MPD does not change the samples. The volume of the headphones does not change.
+  - In the USB DAC, AirPlay and RTP modes, the S/PDIF level is fixed, and the volume buttons show a message.
   - A change of the setting restarts MPD.
 - On the player, `discctl` sends commands to `discd`:
 

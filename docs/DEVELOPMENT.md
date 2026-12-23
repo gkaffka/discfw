@@ -359,6 +359,8 @@ Reason: FiiO's kernel removes all other functions from a configuration with `uac
 
 With `audio.spdif` on, MPD plays to `hw:0,4` (DMA4 → `LO2_MUX`) at 24-bit and ≤ 192 kHz. On Linux 7.4, the device is `hw:0,1` (DMA2). discd keeps the internal DAC powered down.
 
+The volume of S/PDIF is the MPD software mixer (`mixer_type "software"`), and discsys keeps it in `vol.spdif`. discsys sends no volume to discd while S/PDIF is on, so the DAC keeps `vol.dac`. When the setting changes, discsys loads the other volume and sends it to MPD before MPD restarts. Without this, the 100 % of S/PDIF could go to the headphones.
+
 Reason: this is the same as the stock firmware. The 3.5 mm jack carries S/PDIF while the DAC amplifiers are off.
 
 ### Bluetooth receiver

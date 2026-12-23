@@ -71,9 +71,9 @@ CONF
 		echo 'default_permissions ""'
 	fi
 	if [ "$(cfg audio.spdif)" = 1 ]; then
-		dev=disc_spdif fmt="*:24:2" rates="44100 48000 88200 96000 176400 192000" bits=24
+		dev=disc_spdif fmt="*:24:2" rates="44100 48000 88200 96000 176400 192000" bits=24 mixer=software
 	else
-		dev=disc fmt="*:32:2" rates="44100 32000 48000 88200 96000 176400 192000 352800 384000" bits=32
+		dev=disc fmt="*:32:2" rates="44100 32000 48000 88200 96000 176400 192000 352800 384000" bits=32 mixer=null
 	fi
 	allowed=$(for r in $rates; do printf '%s ' "$r:$bits:2"; done)
 	cat <<CONF
@@ -83,7 +83,7 @@ audio_output {
 	device "$dev"
 	format "$fmt"
 	allowed_formats "${allowed% }"
-	mixer_type "null"
+	mixer_type "$mixer"
 	period_time "40000"
 }
 audio_output {

@@ -10,6 +10,7 @@
 #define DAC_DEFAULT 50
 #define BT_DEFAULT 50
 #define USB_DEFAULT 50
+#define SPDIF_DEFAULT 100
 #define AVRCP_MAX 127
 #define ECHO_MS 1000
 #define RESTORE_MS 2000
@@ -21,6 +22,16 @@ static struct {
 	char mac[24];
 	guint restore_src, echo_src;
 } av = { .want = -1 };
+
+static bool spdif_out(void)
+{
+	return sys.output == OUT_DAC && set_get_bool("audio.spdif");
+}
+
+static bool spdif_fixed(void)
+{
+	return spdif_out() && (sys.mode == MODE_USBDAC || sys.mode == MODE_AIRPLAY || sys.mode == MODE_RTP);
+}
 
 static void state_key(char *key, size_t len)
 {
@@ -34,6 +45,8 @@ static void state_key(char *key, size_t len)
 		snprintf(key, len, "vol.bt.%s", sys.bt_dev[0] ? sys.bt_dev : "any");
 	else if (sys.output == OUT_USB)
 		snprintf(key, len, "vol.usb.%s", sys.usbdac.id[0] ? sys.usbdac.id : "any");
+	else if (sys.mode == MODE_PLAYER && spdif_out())
+		snprintf(key, len, "vol.spdif");
 	else
 		snprintf(key, len, "vol.dac");
 }
@@ -43,7 +56,10 @@ static int stored(void)
 	char key[48];
 
 	state_key(key, sizeof(key));
-	return state_get_int(key, sys.output == OUT_BT ? BT_DEFAULT : sys.output == OUT_USB ? USB_DEFAULT : DAC_DEFAULT);
+	return state_get_int(key, sys.output == OUT_BT		 ? BT_DEFAULT
+				  : sys.output == OUT_USB	 ? USB_DEFAULT
+				  : !strcmp(key, "vol.spdif") ? SPDIF_DEFAULT
+							      : DAC_DEFAULT);
 }
 
 static int clamp_pct(int v)
@@ -68,7 +84,7 @@ static bool pinned(void)
 
 static void apply_hw(void)
 {
-	if (sys.output == OUT_DAC)
+	if (sys.output == OUT_DAC && !spdif_out())
 		hw_volpct(sys.volume);
 	else if (sys.output == OUT_USB && sys.usbdac.hw)
 		hw_usbvol(sys.volume);
@@ -310,6 +326,10 @@ void volume_on_mixer(int pct)
 
 void volume_set(int pct)
 {
+	if (spdif_fixed()) {
+		ev_toast("S/PDIF has a fixed level in this mode");
+		return;
+	}
 	sys.volume = clamp_pct(pct);
 	if (av.active)
 		abs_send(to_avrcp(sys.volume));
@@ -332,6 +352,11 @@ void volume_device_changed(enum output o)
 	push_to_mpd();
 	apply_hw();
 	announce(NULL);
+}
+
+void volume_spdif_changed(void)
+{
+	volume_device_changed(OUT_DAC);
 }
 
 void volume_output_changed(void)

@@ -181,8 +181,9 @@ static void apply(const char *key)
 		spawn_apply(key);
 		ev_toast("Reading CUE sheets again…");
 	} else if (!strcmp(key, "audio.spdif")) {
+		volume_spdif_changed();
 		spawn_apply(key);
-		ev_toast(set_get_bool(key) ? "S/PDIF on: the 3.5 mm jack is digital, fixed level" : "S/PDIF off");
+		ev_toast(set_get_bool(key) ? "S/PDIF on: the 3.5 mm jack is digital" : "S/PDIF off");
 	}
 }
 

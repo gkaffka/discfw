@@ -201,3 +201,40 @@ def test_crossfade_with_replaygain_and_software_volume_is_clean(music):
         p.terminate()
         p.wait(10)
         shutil.rmtree(work, ignore_errors=True)
+
+
+SPDIF = CAPTURE.replace("44100:16:2", "*:24:2").replace('"Capture"', '"S/PDIF"')
+
+
+@pytest.mark.parametrize("bits", [16, 24])
+def test_spdif_volume_is_bit_exact_at_100(bits):
+    work = tempfile.mkdtemp(prefix="dt.", dir="/tmp")
+    music, capture = os.path.join(work, "music"), os.path.join(work, "capture.raw")
+    tone(os.path.join(music, "t.flac"), seconds=3, freq=997, extra=STEREO + (HIRES if bits == 24 else []))
+    src = array.array("i")
+    src.frombytes(subprocess.run(["ffmpeg", "-v", "error", "-i", f"{music}/t.flac", "-f", "s32le", "-"], check=True,
+                                 stdout=subprocess.PIPE).stdout)
+    src = [v >> 8 for v in src]
+    p, m = start_mpd(music, work, SPDIF.format(path=capture))
+    try:
+        for volume, gain in [(100, 1.0), (50, 0.1192)]:
+            m.cmd(f"setvol {volume}")
+            m.cmd("clear")
+            m.cmd('add "t.flac"')
+            m.cmd("play")
+            m.wait(lambda s: s.get("state") == "stop", timeout=15, what="the end of the song")
+            out = array.array("i")
+            with open(capture, "rb") as f:
+                out.frombytes(f.read())
+            out = [((v & 0xFFFFFF) ^ 0x800000) - 0x800000 for v in out]
+            assert max(map(abs, src)) > 100000
+            assert len(out) == len(src)
+            if volume == 100:
+                assert out == src
+            else:
+                assert max(abs(o - s * gain) for o, s in zip(out, src)) < 0.001 * max(map(abs, src))
+    finally:
+        m.close()
+        p.terminate()
+        p.wait(10)
+        shutil.rmtree(work, ignore_errors=True)

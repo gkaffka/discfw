@@ -3,6 +3,7 @@
 ### Added
 
 - Lyrics keep the screen on: while the lyrics of the song that plays show on the screen, the screen does not dim and does not turn off. Off by default; a setting in Display turns this on. (@nosagadu)
+- S/PDIF volume control; at 100% it remains bit-perfect.
 
 ### Fixed
 

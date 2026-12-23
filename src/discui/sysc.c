@@ -189,6 +189,13 @@ static void parse_power(const char *line)
 	app_notify(EV_SYS | EV_BAT);
 }
 
+static bool volume_fixed(void)
+{
+	const char *m = disc_boot_mode();
+
+	return set_get_bool("audio.spdif") && (!strcmp(m, "usbdac") || !strcmp(m, "airplay") || !strcmp(m, "rtp"));
+}
+
 static void on_line(struct lconn *c, char *line, void *arg)
 {
 	char tag[16], v[512];
@@ -287,7 +294,7 @@ static void on_line(struct lconn *c, char *line, void *arg)
 		ui_shutdown_overlay(kv_get_int(line, "reboot", 0));
 	} else if (!strcmp(tag, "!key")) {
 		kv_get(line, "action", v, sizeof(v));
-		if (!strncmp(v, "vol_", 4))
+		if (!strncmp(v, "vol_", 4) && !volume_fixed())
 			ui_volume_overlay();
 	} else if (!strcmp(tag, "err")) {
 		kv_get(line, "msg", v, sizeof(v));

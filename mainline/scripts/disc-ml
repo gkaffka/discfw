@@ -70,6 +70,7 @@ if [ "$(timeout 15 scripts/disc-sh 'uname -r' | sed -n 2p)" != 4.4.94 ]; then
 	sleep 3
 	[ "$(scripts/disc-sh 'uname -r' | sed -n 2p)" = 4.4.94 ] || { echo "player did not come back into the rescue shell"; exit 1; }
 fi
+timeout 15 scripts/disc-sh "rm -f /usr/data/discfw/boot/rescue; sync" > /dev/null
 mainline/scripts/disc-kexec "$D" | tail -1
 t0=$(date +%s)
 while [ -e $TTY ] && [ $(($(date +%s) - t0)) -lt 30 ]; do sleep 0.5; done

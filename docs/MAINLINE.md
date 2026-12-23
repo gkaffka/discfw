@@ -134,7 +134,7 @@ When Linux 7.4 does not need the 2 files, it does not use mtd4. These parts are 
    With no device connected, the USB-C driver did not change the battery current (57 mA with the screen and Wi-Fi off).
 
    These were not checked: a hub with a charger, a phone, a disk, a USB DAC behind a hub, and a USB DAC with only full speed.
-9. **S/PDIF, checked on 2026-12-23 with a kernel in RAM.** `spdiftest.sh` passed on both kernels at 44.1, 48, 88.2, 96, 176.4 and 192 kHz. An S/PDIF receiver played music at 44.1 kHz and 48 kHz with clean sound. Music at higher rates was not checked with a receiver. A boot from NAND was not checked.
+9. **S/PDIF, checked on 2026-12-23.** `spdiftest.sh` passed on both kernels at 44.1, 48, 88.2, 96, 176.4 and 192 kHz. On Linux 7.4, it also passed after a boot from NAND. With a kernel in RAM, an S/PDIF receiver played music at 44.1 kHz and 48 kHz with clean sound. The volume buttons changed the level. Music at higher rates was not checked with a receiver.
 
    After the player refuses a device, the subsequent device can wait up to 30 s for its power. The port cannot find a disconnection while its 5 V output is off, so the player looks at the port each 30 s.
 
@@ -152,6 +152,7 @@ The build goes to `output-mainline/`, so the 2 flavours do not share packages an
 Kernel development (in `mainline/scripts/`):
 
 - `disc-ml` builds the kernel from the snapshot and the patches in `output-mainline/disc-ml/`, with an initramfs, and boots it on the player from the stock kernel's rescue shell, without a write to the NAND. The initramfs also carries the build's modules and the Linux 7.4 boot files, so the image on the player can be either flavour. `disc-ml --build-only` only builds. `disc-kexec`, `disc-klog` and `disc-boot` are its parts: start a kernel through `discjump`, read the kernel log that survives a reset, and arm the rescue shell.
+- Buildroot does not find changes in the kernel patches or in `mainline/boot/`. After such a change, run `make MAINLINE=1 br-disc-linux-dirclean` or `make MAINLINE=1 br-discjump-dirclean` before `make MAINLINE=1`.
 - To edit the patches: `kernel-tree DIR` makes a kernel git tree in DIR from the snapshot and the patches. The tag `v<version>` marks the snapshot. Commit your changes there, then `kernel-export DIR` writes each commit after that tag back as a patch.
 - To move to a newer kernel: add a commit with the new snapshot on the old tag and tag it. Rebase the patches onto the new tag. Then set `DISC_LINUX_VERSION` and `DISC_LINUX_TAR_SHA256` in `disc-linux.mk` and run `kernel-export DIR`. `DISC_LINUX_TAR_SHA256` is the SHA-256 of the uncompressed tar, because git.kernel.org compresses the snapshots each time.
 

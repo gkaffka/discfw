@@ -251,6 +251,16 @@ def test_usbdac_spdif_hides_volume(ui):
     assert not any(t.kind == "slider" for t in ui.targets())
 
 
+@pytest.mark.stack(mode="usbdac", settings={"audio.spdif": "1"})
+def test_usbdac_spdif_volume_keys_only_toast(ui, dsys):
+    wait_texts(ui, "S/PDIF, fixed level")
+    vol, toasts = dsys.state()["vol"], ui.state()["toastn"]
+    dsys.cmd("key", "volup", "short")
+    ui.wait(lambda s: s["toastn"] > toasts and s["toast"] == "S/PDIF has a fixed level in this mode", what="toast")
+    assert dsys.state()["vol"] == vol
+    assert not any(t.endswith(f" {vol}") for t in ui.texts("top"))
+
+
 @pytest.mark.stack(mode="usbdac")
 def test_usbdac_volume_slider(stack, ui, dsys):
     s = next(t for t in ui.targets() if t.kind == "slider")
