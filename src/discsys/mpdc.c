@@ -15,7 +15,8 @@
 #define IDLE_MASK (MPD_IDLE_PLAYER | MPD_IDLE_MIXER | MPD_IDLE_OUTPUT | MPD_IDLE_OPTIONS | MPD_IDLE_QUEUE)
 
 static struct mpd_connection *cmd, *idle;
-static guint idle_src, retry_src;
+static enum mpd_idle idle_pending;
+static guint idle_src, idle_refresh_src, retry_src;
 
 static struct mpd_connection *connect_mpd(unsigned timeout_ms)
 {
@@ -246,12 +247,32 @@ static void resume_policy(void)
 
 static void idle_close(void)
 {
+	if (idle_refresh_src)
+		g_source_remove(idle_refresh_src);
+	idle_refresh_src = 0;
+	idle_pending = 0;
 	if (idle_src)
 		g_source_remove(idle_src);
 	idle_src = 0;
 	if (idle)
 		mpd_connection_free(idle);
 	idle = NULL;
+}
+
+static gboolean do_idle_refresh(gpointer data)
+{
+	enum mpd_idle ev = idle_pending;
+
+	(void)data;
+	idle_pending = 0;
+	idle_refresh_src = 0;
+	if (ev & MPD_IDLE_OUTPUT) {
+		volume_output_changed();
+		output_update();
+	}
+	if (ev & (MPD_IDLE_PLAYER | MPD_IDLE_MIXER | MPD_IDLE_OPTIONS | MPD_IDLE_QUEUE))
+		mpdc_refresh((ev & MPD_IDLE_PLAYER) != 0, (ev & MPD_IDLE_MIXER) != 0);
+	return G_SOURCE_REMOVE;
 }
 
 static gboolean on_idle(gint fd, GIOCondition cond, gpointer data)
@@ -265,14 +286,14 @@ static gboolean on_idle(gint fd, GIOCondition cond, gpointer data)
 	ev = mpd_recv_idle(idle, false);
 	if (!ev && mpd_connection_get_error(idle) != MPD_ERROR_SUCCESS)
 		goto lost;
-	if (ev & MPD_IDLE_OUTPUT) {
-		volume_output_changed();
-		output_update();
-	}
-	if (ev & (MPD_IDLE_PLAYER | MPD_IDLE_MIXER | MPD_IDLE_OPTIONS | MPD_IDLE_QUEUE))
-		mpdc_refresh((ev & MPD_IDLE_PLAYER) != 0, (ev & MPD_IDLE_MIXER) != 0);
+	/* Re-arm before dispatching: the refresh queries another connection
+	 * for up to a second, and no event may arrive while no idle command
+	 * is outstanding. */
 	if (!mpd_send_idle_mask(idle, IDLE_MASK))
 		goto lost;
+	idle_pending |= ev;
+	if (idle_pending && !idle_refresh_src)
+		idle_refresh_src = g_idle_add(do_idle_refresh, NULL);
 	return G_SOURCE_CONTINUE;
 lost:
 	logmsg(LOG_WARNING, "mpd idle connection lost");
@@ -313,43 +334,33 @@ static void schedule_retry(void)
 		retry_src = g_timeout_add(1000, try_connect, NULL);
 }
 
-#define HEARTBEAT_S 600
-#define POLL_MS 1000
-
-/* The idle connection occasionally stops delivering events (seen as missed
- * track changes under load). The poll keeps the player state, positions and
- * Bluetooth metadata fresh even when the idle loop goes quiet. */
-static gboolean on_poll(gpointer data)
+/* A seek can block for seconds on a decoder that cannot seek; run it on its
+ * own connection and thread so keys and volume never wait for it. If the seek
+ * fails, start the track again from 0 and do not seek again. */
+static gpointer seek_thread(gpointer data)
 {
-	(void)data;
-	if (mpdc_connected())
-		mpdc_refresh(true, false);
-	return G_SOURCE_CONTINUE;
+	struct mpd_connection *c = connect_mpd(TIMEOUT_MS);
+	int pos = GPOINTER_TO_INT(data);
+
+	if (c) {
+		if (!mpd_run_seek_current(c, pos, false)) {
+			logmsg(LOG_WARNING, "mpd seek to %ds failed, restarting track", pos);
+			mpd_connection_clear_error(c);
+			mpd_run_stop(c);
+			mpd_run_play(c);
+		}
+		mpd_connection_free(c);
+	}
+	return NULL;
 }
 
-static gboolean on_heartbeat(gpointer data)
+void mpdc_seek_async(int pos_s)
 {
-	struct mpd_connection *c;
-	struct mpd_status *st;
-	int elapsed;
-
-	(void)data;
-	if (sys.play != PS_PLAY)
-		return G_SOURCE_CONTINUE;
-	if (!(c = mpdc()) || !(st = mpd_run_status(c))) {
-		mpdc_report("status");
-		return G_SOURCE_CONTINUE;
-	}
-	elapsed = mpd_status_get_elapsed_ms(st);
-	mpd_status_free(st);
-	if (elapsed > 0)
-		positions_save_current(elapsed / 1000);
-	return G_SOURCE_CONTINUE;
+	if (!g_thread_try_new("discfw-mpd-seek", seek_thread, GINT_TO_POINTER(pos_s), NULL))
+		logmsg(LOG_WARNING, "mpd seek thread failed");
 }
 
 void mpdc_init(void)
 {
 	try_connect(NULL);
-	g_timeout_add(POLL_MS, on_poll, NULL);
-	g_timeout_add_seconds(HEARTBEAT_S, on_heartbeat, NULL);
 }

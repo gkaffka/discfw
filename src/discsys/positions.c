@@ -12,16 +12,16 @@
 /* Per-file playback positions for audiobooks and podcasts, kept in a dedicated
  * file (disc_data_path("positions")) so the shared state file does not grow
  * without bound. Writes are debounced and happen only on playback events;
- * the periodic heartbeat in mpdc.c reuses the 600 s MPD state interval. The
- * table holds at most POS_MAX entries (oldest dropped first, LRU by save
- * order) and is cleared when the music card changes. */
+ * between events a 600 s heartbeat saves the calculated position (last
+ * elapsed plus the monotonic time since) without asking MPD. The table holds
+ * at most POS_MAX entries (oldest dropped first, LRU by save order) and is
+ * cleared when the music card changes. */
 
 #define POS_MAX 512
 #define POS_MIN_S 10	  /* positions below this count as "not started" */
 #define POS_END_MARGIN_S 15 /* within this of the end counts as "finished" */
 #define RESTORE_WINDOW_S 5	/* resume only while the track is this young */
-#define RESTORE_RETRIES 3	/* then give up: a file that refuses to seek
-				   (broken stream) must not be hammered */
+#define HEARTBEAT_S 600	/* save a long playback that may never pause */
 #define SAVE_DELAY_S 10
 
 struct pos_entry {
@@ -45,45 +45,30 @@ static int cur_sid = -1;
 static int cur_pos_s, cur_dur_s;
 static enum play_state cur_state = PS_UNKNOWN;
 static bool restore_armed;
-static int restore_tries;
-static guint restore_src;
+static int last_elapsed_s;
+static gint64 last_elapsed_at_ms;
+static guint hb_src;
 
-/* MPD cannot seek until the decoder opened the file, which can lag the play
- * command. While the resume window is open, keep trying on a timer: steady
- * playback emits no events, so an observation alone would never retry. */
-static gboolean restore_retry(gpointer data)
+/* The position between playback events, from the last reported elapsed time
+ * plus the monotonic time since. MPD sends no events during steady playback,
+ * so the heartbeat has to calculate instead of asking. */
+static int calculated_pos(void)
 {
-	struct mpd_connection *c;
-	struct mpd_status *st;
-	int pos, saved;
+	gint64 delta_ms;
+	int pos;
 
+	if (cur_state != PS_PLAY)
+		return last_elapsed_s;
+	delta_ms = now_ms() - last_elapsed_at_ms;
+	pos = last_elapsed_s + (int)(delta_ms / 1000);
+	return cur_dur_s > 0 && pos > cur_dur_s ? cur_dur_s : pos;
+}
+
+static gboolean heartbeat_cb(gpointer data)
+{
 	(void)data;
-	if (!restore_armed || !cur_uri || cur_state != PS_PLAY)
-		return G_SOURCE_REMOVE;
-	if (!(c = mpdc()) || !(st = mpd_run_status(c))) {
-		mpdc_report("status");
-		return G_SOURCE_REMOVE;
-	}
-	pos = (int)(mpd_status_get_elapsed_ms(st) / 1000);
-	mpd_status_free(st);
-	if (pos > RESTORE_WINDOW_S) {
-		restore_armed = false;
-		return G_SOURCE_REMOVE;
-	}
-	saved = positions_get(cur_uri);
-	if (saved >= POS_MIN_S && (cur_dur_s == 0 || saved < cur_dur_s - POS_END_MARGIN_S) &&
-	    mpd_run_seek_current(c, saved, false)) {
-		restore_armed = false;
-		restore_tries = 0;
-		logmsg(LOG_INFO, "positions: resume %s at %ds", cur_uri, saved);
-		return G_SOURCE_REMOVE;
-	}
-	if (++restore_tries >= RESTORE_RETRIES) {
-		restore_armed = false;
-		restore_tries = 0;
-		logmsg(LOG_WARNING, "positions: resume %s gave up after %d seeks", cur_uri, RESTORE_RETRIES);
-		return G_SOURCE_REMOVE;
-	}
+	if (cur_uri)
+		positions_save(cur_uri, calculated_pos(), cur_dur_s);
 	return G_SOURCE_CONTINUE;
 }
 
@@ -292,12 +277,6 @@ void positions_on_card(int hash)
 	card_hash = hash;
 }
 
-void positions_save_current(int pos_s)
-{
-	if (cur_uri)
-		positions_save(cur_uri, pos_s, cur_dur_s);
-}
-
 void positions_observe(struct mpd_connection *c, const char *uri, int sid, int pos_s, int dur_s, enum play_state st,
 		       bool pos_known)
 {
@@ -306,6 +285,7 @@ void positions_observe(struct mpd_connection *c, const char *uri, int sid, int p
 	bool new_track = uri ? sid != cur_sid : cur_uri != NULL;
 	enum play_state prev = cur_state;
 
+	(void)c;
 	if (new_track) {
 		if (cur_uri && cur_pos_s >= POS_MIN_S)
 			positions_save(cur_uri, cur_pos_s, cur_dur_s);
@@ -314,15 +294,19 @@ void positions_observe(struct mpd_connection *c, const char *uri, int sid, int p
 		cur_sid = uri ? sid : -1;
 		cur_pos_s = 0;
 		cur_dur_s = uri ? dur_s : 0;
+		last_elapsed_s = 0;
+		last_elapsed_at_ms = now_ms();
 		/* Every fresh track gets a resume chance, whether playback
 		 * started from a stop or the queue moved on seamlessly. */
 		restore_armed = true;
-		restore_tries = 0;
 	} else {
 		cur_dur_s = dur_s;
 	}
-	if (pos_known && (st == PS_PLAY || st == PS_PAUSE) && pos_s > 0)
+	if (pos_known && (st == PS_PLAY || st == PS_PAUSE) && pos_s > 0) {
 		cur_pos_s = pos_s;
+		last_elapsed_s = pos_s;
+		last_elapsed_at_ms = now_ms();
+	}
 
 	/* Save the progress of the track that is already under way. A track
 	 * that just appeared (new_track) has no progress yet, and a mixed
@@ -345,17 +329,27 @@ void positions_observe(struct mpd_connection *c, const char *uri, int sid, int p
 		if (at > RESTORE_WINDOW_S) {
 			restore_armed = false; /* already listening, don't yank */
 		} else if (saved >= POS_MIN_S && (cur_dur_s == 0 || saved < cur_dur_s - POS_END_MARGIN_S)) {
-			if (c && mpd_run_seek_current(c, saved, false)) {
-				restore_armed = false;
-				logmsg(LOG_INFO, "positions: resume %s at %ds", cur_uri, saved);
-			} else if (!restore_src) {
-				restore_src = g_timeout_add(500, restore_retry, NULL);
-			}
+			/* The seek runs off the main loop: a decoder that
+			 * cannot seek must not stall keys and volume. MPD
+			 * keeps the seek until the decoder is ready. */
+			mpdc_seek_async(saved);
+			restore_armed = false;
+			logmsg(LOG_INFO, "positions: resume %s at %ds", cur_uri, saved);
 		} else {
 			restore_armed = false;
 		}
 	}
 	if (!cur_uri)
 		restore_armed = false;
+
+	/* The heartbeat runs only while a book or a podcast plays, and saves
+	 * the calculated position: no request to MPD. */
+	if (cur_uri && content_kind_of(cur_uri) != CK_MUSIC && st == PS_PLAY) {
+		if (!hb_src)
+			hb_src = g_timeout_add_seconds(HEARTBEAT_S, heartbeat_cb, NULL);
+	} else if (hb_src) {
+		g_source_remove(hb_src);
+		hb_src = 0;
+	}
 	cur_state = st;
 }
