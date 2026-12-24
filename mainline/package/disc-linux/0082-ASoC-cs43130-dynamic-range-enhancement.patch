@@ -1,0 +1,121 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Thu, 24 Dec 2026 08:30:00 +0100
+Subject: [PATCH] ASoC: cs43130: dynamic range enhancement of the CS43131
+
+A control for the DRE of the CS43131. The registers are not in the datasheet:
+the sequences are those of the vendor driver of the FiiO Snowsky Disc. They
+need the DXD1 unlock, so they bypass the cache, and a runtime resume (the chip
+was in reset) writes them again.
+---
+--- a/sound/soc/codecs/cs43130.c
++++ b/sound/soc/codecs/cs43130.c
+@@ -972,6 +972,60 @@
+ static const struct snd_kcontrol_new cs43131_wbf_control =
+ 	SOC_SINGLE_BOOL_EXT("PCM Wideband Flatness", 0, cs43130_wbf_get, cs43130_wbf_put);
+ 
++static const struct reg_sequence cs43131_dre_on_seq[] = {
++	{CS43130_DXD1, 0x99},
++	{CS43131_DRE_EN, 0x01},
++	{CS43131_DRE_CFG, 0x2f},
++	{CS43130_DXD1, 0},
++};
++
++static const struct reg_sequence cs43131_dre_off_seq[] = {
++	{CS43130_DXD1, 0x99},
++	{CS43131_DRE_EN, 0},
++	{CS43130_DXD1, 0},
++};
++
++static int cs43131_dre_get(struct snd_kcontrol *kcontrol,
++			   struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
++	struct cs43130_private *cs43130 = snd_soc_component_get_drvdata(component);
++
++	ucontrol->value.integer.value[0] = cs43130->dre;
++	return 0;
++}
++
++static int cs43131_dre_put(struct snd_kcontrol *kcontrol,
++			   struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
++	struct cs43130_private *cs43130 = snd_soc_component_get_drvdata(component);
++	bool dre = ucontrol->value.integer.value[0];
++	int ret = 0;
++
++	if (dre == cs43130->dre)
++		return 0;
++
++	/* a powered-down chip gets it at runtime resume; do not race with one */
++	cs43130->dre = dre;
++	pm_runtime_barrier(cs43130->dev);
++	if (pm_runtime_get_if_active(cs43130->dev) <= 0)
++		return 1;
++
++	if (dre)
++		ret = regmap_multi_reg_write_bypassed(cs43130->regmap, cs43131_dre_on_seq,
++						      ARRAY_SIZE(cs43131_dre_on_seq));
++	else
++		ret = regmap_multi_reg_write_bypassed(cs43130->regmap, cs43131_dre_off_seq,
++						      ARRAY_SIZE(cs43131_dre_off_seq));
++	pm_runtime_put_autosuspend(cs43130->dev);
++
++	return ret < 0 ? ret : 1;
++}
++
++static const struct snd_kcontrol_new cs43131_dre_control =
++	SOC_SINGLE_BOOL_EXT("Dynamic Range Enhancement", 0, cs43131_dre_get, cs43131_dre_put);
++
+ static int cs43130_hw_params(struct snd_pcm_substream *substream,
+ 				 struct snd_pcm_hw_params *params,
+ 				 struct snd_soc_dai *dai)
+@@ -2481,6 +2535,12 @@
+ 			return ret;
+ 	}
+ 
++	if (cs43130->dev_id == CS43131_CHIP_ID) {
++		ret = snd_soc_add_component_controls(component, &cs43131_dre_control, 1);
++		if (ret)
++			return ret;
++	}
++
+ 	if (cs43130->xtal_ibias != CS43130_XTAL_UNUSED) {
+ 		regmap_update_bits(cs43130->regmap, CS43130_CRYSTAL_SET,
+ 				   CS43130_XTAL_IBIAS_MASK,
+@@ -2865,6 +2925,15 @@
+ 		goto err;
+ 	}
+ 
++	if (cs43130->dre) {
++		ret = regmap_multi_reg_write_bypassed(cs43130->regmap, cs43131_dre_on_seq,
++						      ARRAY_SIZE(cs43131_dre_on_seq));
++		if (ret != 0) {
++			dev_err(dev, "Failed to turn DRE on\n");
++			goto err;
++		}
++	}
++
+ 	if (cs43130->xtal_ibias != CS43130_XTAL_UNUSED)
+ 		regmap_update_bits(cs43130->regmap, CS43130_INT_MASK_1,
+ 				   CS43130_XTAL_ERR_INT, 0);
+--- a/sound/soc/codecs/cs43130.h
++++ b/sound/soc/codecs/cs43130.h
+@@ -104,6 +104,8 @@
+ #define CS43130_DXD9		0x0C0006	/* DXD9 */
+ #define CS43130_DXD4		0x0C0009	/* DXD4 */
+ #define CS43130_DXD5		0x0C000E	/* DXD5 */
++#define CS43131_DRE_EN		0x0C0010	/* undocumented */
++#define CS43131_DRE_CFG		0x0C0056	/* undocumented */
+ #define CS43130_HP_DETECT	0x0D0000        /* HP Detect */
+ #define CS43130_HP_STATUS	0x0D0001        /* HP Status [RO] */
+ #define CS43130_HP_LOAD_1	0x0E0000        /* HP Load 1 */
+@@ -516,6 +518,7 @@
+ 	int				mono_ch;
+ 	bool				has_irq_line;
+ 	bool				wbf;
++	bool				dre;
+ 	unsigned int			pcm_rate;
+ 
+ 	/* shared by both DAIs */

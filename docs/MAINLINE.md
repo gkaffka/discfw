@@ -31,10 +31,11 @@ An image without these files boots only the stock kernel. To go back to the stoc
 
 ## How it works
 
-- **Kernel:** kernel.org v7.4 with 80 patches in `mainline/package/disc-linux/`. The platform code comes from [datel-os/k1-linux](https://github.com/datel-os/k1-linux), a kernel for the Creality K1, which also has an X2000. The build stops if the kernel configuration lacks an option that the shared user space needs (`DEVMEM`, `COMPAT_32BIT_TIME`, `SQUASHFS_LZO`, `MIPS_O32_FP64_SUPPORT`, `MTD_BLOCK_BBT_RO`).
+- **Kernel:** kernel.org v7.4 with 82 patches in `mainline/package/disc-linux/`. The platform code comes from [datel-os/k1-linux](https://github.com/datel-os/k1-linux), a kernel for the Creality K1, which also has an X2000. The build stops if the kernel configuration lacks an option that the shared user space needs (`DEVMEM`, `COMPAT_32BIT_TIME`, `SQUASHFS_LZO`, `MIPS_O32_FP64_SUPPORT`, `MTD_BLOCK_BBT_RO`, `BT_RFCOMM`).
 - **NAND:** a mainline SFC driver from the HiBy R1 (X1600) work, with support for the XT26G02C. Each partition gave the same bytes as on the stock kernel. The user data (UBIFS on UBI) mounted read-write. `mtdblock_bbt_ro` gives the bad-block-skipping block devices of the stock kernel, so `/fiio` (mtd4), `discflash` and `disc-verify` work on both kernels.
 - **Audio:** a new `x2000-as` ASoC driver (AS-DMA → BAIC3) with fractional I2S clocks, and the mainline `cs43130` driver in dual-mono mode. The rates from 32 kHz to 384 kHz played correctly. discd sets the volume and the filter through the ALSA controls of the 2 chips; the codec driver powers them down 5 s after a stream.
 - **Wideband DAC filter:** patch 0080 adds a control for the wideband mode of the DAC. The data sheet permits this mode only at 192 kHz, so the driver sets it only at this rate. The mode can change only while the headphone output of the DAC is off. If music plays, the driver mutes the output, changes the mode and starts the output again.
+- **DRE:** patch 0082 adds a control for the dynamic range enhancement of the CS43131. The data sheet does not describe its registers, so the driver writes the same values as FiiO's driver. The chip loses these values when it powers down, so the driver writes them again at each power-up.
 - **S/PDIF:** a second PCM of the same sound card (`hw:0,1`, patches 0076 to 0079) sends the audio to the 3.5 mm jack. The format is 24-bit, from 44.1 kHz to 192 kHz. The DACs stay off. The driver clears the audio router when it starts, because the settings of the stock kernel stay after the jump to Linux 7.4.
 - **Display and input:** new drivers for the X2000 DPU, the MIPI DSI glue, the ST77916 panel and the PWM backlight. Touch uses `cst816x`, and the buttons use `gpio-keys` (no hardware gestures: discsys times presses itself).
 - **Radios:** `brcmfmac` and `hci_uart` are modules of the image. `S35radio` loads them after it checks FiiO's Wi-Fi calibration and Bluetooth patch in `/fiio`. The Cypress firmware comes from linux-firmware.
@@ -57,7 +58,7 @@ The programs and scripts find out at run time which kernel runs:
 
 ## Missing on Linux 7.4
 
-No function of the stock-kernel image is known to be missing.
+- **Update from the player:** the update helper mounts the new image through a loop device. The 7.4 kernel has no loop device (`BLK_DEV_LOOP`), so the update must fail after the download. We found this in the code and in the kernel configuration, not with an update.
 
 ## FiiO files on Linux 7.4
 
@@ -141,6 +142,7 @@ When Linux 7.4 does not need the 2 files, it does not use mtd4. These parts are 
    The kernel log can show `Couldn't set host mode` at a connection. The connection works after this message.
 9. **S/PDIF, checked on 2026-12-23.** `spdiftest.sh` passed on both kernels at 44.1, 48, 88.2, 96, 176.4 and 192 kHz. On Linux 7.4, it also passed after a boot from NAND. With a kernel in RAM, an S/PDIF receiver played music at 44.1 kHz and 48 kHz with clean sound. The volume buttons changed the level. Music at higher rates was not checked with a receiver.
 10. **DAC filters, checked on 2026-12-23.** `filtertest.sh` passed on both kernels. Linux 7.4 was in RAM, and the stock kernel ran a trial image. The 2 DACs had the correct filter after each change, also during a stream and after a power-down. No person listened to a filter change.
+11. **DRE and headphone battery, checked on 2026-12-24.** `dretest.sh` passed on Linux 7.4, with a kernel in RAM and after a boot from NAND. It was not done again on the stock kernel. The player showed the battery level of a Lenovo LP23 and a UGREEN Studio Pro, with the kernel in RAM. The level comes over the hands-free link, which needs `BT_RFCOMM` (patch 0081).
 
 ## Build and work on it
 
@@ -154,7 +156,7 @@ The build goes to `output-mainline/`, so the 2 flavours do not share packages an
 Kernel development (in `mainline/scripts/`):
 
 - `disc-ml` builds the kernel from the snapshot and the patches in `output-mainline/disc-ml/`, with an initramfs, and boots it on the player from the stock kernel's rescue shell, without a write to the NAND. The initramfs also carries the build's modules and the Linux 7.4 boot files, so the image on the player can be either flavour. `disc-ml --build-only` only builds. `disc-kexec`, `disc-klog` and `disc-boot` are its parts: start a kernel through `discjump`, read the kernel log that survives a reset, and arm the rescue shell.
-- Buildroot does not find changes in the kernel patches or in `mainline/boot/`. After such a change, run `make MAINLINE=1 br-disc-linux-dirclean` or `make MAINLINE=1 br-discjump-dirclean` before `make MAINLINE=1`.
+- Buildroot does not find changes in the kernel patches or in `mainline/boot/`. After such a change, run `make MAINLINE=1 br-disc-linux-dirclean` or `make MAINLINE=1 br-discjump-dirclean` before `make MAINLINE=1`. The same applies to a new patch in `patches/packages/`: run `make br-NAME-dirclean` for the package in the 2 flavours (with and without `MAINLINE=1`).
 - To edit the patches: `kernel-tree DIR` makes a kernel git tree in DIR from the snapshot and the patches. The tag `v<version>` marks the snapshot. Commit your changes there, then `kernel-export DIR` writes each commit after that tag back as a patch.
 - To move to a newer kernel: add a commit with the new snapshot on the old tag and tag it. Rebase the patches onto the new tag. Then set `DISC_LINUX_VERSION` and `DISC_LINUX_TAR_SHA256` in `disc-linux.mk` and run `kernel-export DIR`. `DISC_LINUX_TAR_SHA256` is the SHA-256 of the uncompressed tar, because git.kernel.org compresses the snapshots each time.
 

@@ -63,11 +63,21 @@ static int alsa_filter(int filter)
 	return 0;
 }
 
+static int alsa_dre(bool on)
+{
+	for (int i = 0; i < 2; i++)
+		if (write_ctl(chips[i], "Dynamic Range Enhancement", on, 0, false))
+			return -1;
+	return 0;
+}
+
 static const struct dac_ops ops = {
 	.pcm_proc = "/proc/asound/card0/pcm0p/sub0/",
 	.init_filter = -1,
+	.init_dre = -1,
 	.volume = alsa_volume,
 	.filter = alsa_filter,
+	.dre = alsa_dre,
 };
 
 const struct dac_ops *dac_alsa_probe(void)

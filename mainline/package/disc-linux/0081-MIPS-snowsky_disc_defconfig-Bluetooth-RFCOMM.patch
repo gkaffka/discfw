@@ -1,0 +1,18 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Thu, 24 Dec 2026 08:30:00 +0100
+Subject: [PATCH] MIPS: snowsky_disc_defconfig: Bluetooth RFCOMM
+
+Headphones report their battery level over the hands-free link, which is
+RFCOMM.
+---
+--- a/arch/mips/configs/snowsky_disc_defconfig
++++ b/arch/mips/configs/snowsky_disc_defconfig
+@@ -59,6 +59,7 @@
+ CONFIG_NETWORK_PHY_TIMESTAMPING=y
+ # CONFIG_PCPU_DEV_REFCNT is not set
+ CONFIG_BT=y
++CONFIG_BT_RFCOMM=y
+ CONFIG_BT_HCIUART=m
+ CONFIG_BT_HCIUART_BCM=y
+ CONFIG_CFG80211=y

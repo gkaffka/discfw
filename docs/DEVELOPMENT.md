@@ -250,7 +250,7 @@ Reason: each ALSA client gets the correct DAC state. When a client opens the PCM
 
 - `discd` opens `/dev/cs43131` and `/dev/cs43131c` one time and keeps them open.
 - A rate change sets the rate on chip A, then on chip C.
-- `audio.balance`, `audio.filter` and `audio.dre` use the ioctls of the stock driver. discd sends these ioctls only when the values are different from the default.
+- `audio.balance`, `audio.filter` and `audio.dre` use the ioctls of the stock driver. discd sends these ioctls only when the values are different from the default. On Linux 7.4, discd sets the ALSA controls of the 2 chips.
 
 Reason: when discd opens the nodes, the driver runs the full init.
 
@@ -721,6 +721,7 @@ The test scripts are in `/usr/libexec/discfw-test/` on the player. Their source 
 | `lyricstest.sh LIST [OUT]` | plays each URI in LIST and prints the lyrics that discui found: lines, synced, source, encoding, lookup ms. Changes the queue. |
 | `hwprobe.sh` | read-only hardware overview |
 | `msctest.sh` | USB mass storage together with the serial port, from a RAM disk. Run it detached. It removes its changes automatically. |
+| `dretest.sh` | DRE, on both kernels. Turns DRE on and off, during a stream and after a power-down, and reads its registers from the 2 DACs. Disconnect headphones first. |
 | `filtertest.sh` | DAC filters, on both kernels. Sets each filter, plays silence and reads the filter register of the 2 DACs. Disconnect headphones first. |
 | `spdiftest.sh [SECONDS] [RATE...]` | S/PDIF output, on both kernels. Plays a quiet tone at each rate. Checks the DMA pace, the clock, the transmitter and that the DACs stay off. Disconnect headphones first. |
 | `usbdactest.sh [URI]` | the external USB DAC, over SSH. Asks you to connect and disconnect the DAC. Checks the role, the 5 V, the sound card, the routing, the rate, the volume, the pause on loss and the battery current. |

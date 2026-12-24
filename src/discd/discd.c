@@ -116,7 +116,7 @@ static void dac_filter_dre(void)
 		return;
 	if (dac->filter && filter >= 0 && filter != filter_applied && !dac->filter(filter))
 		filter_applied = filter;
-	if (dac->dre && dre != dre_applied && (dre || dre_applied > 0) && !dac->dre(dre))
+	if (dac->dre && dre != dre_applied && !dac->dre(dre))
 		dre_applied = dre;
 }
 
@@ -127,7 +127,7 @@ static int dac_open(void)
 	muted = -1;
 	rate_code = -1;
 	filter_applied = dac->init_filter;
-	dre_applied = -1;
+	dre_applied = dac->init_dre;
 	return dac_mute(1);
 }
 
