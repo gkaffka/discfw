@@ -73,19 +73,11 @@ def saved_pos(stack, uri):
 
 
 @pytest.mark.parametrize("stack", ["std"], indirect=True)
-def test_standard_folders_auto_detected(stack):
-    until(
-        lambda: stack.sys.get("lib.audiobooks_dir") == "Audiobooks",
-        "audiobooks folder auto-set",
-        timeout=20,
-    )
-    until(
-        lambda: stack.sys.get("lib.podcasts_dir") == "Podcasts",
-        "podcasts folder auto-set",
-        timeout=20,
-    )
+def test_standard_folders_with_default_names(stack):
+    # No setting written: the standard names at the card root match.
+    assert stack.sys.get("lib.audiobooks_dir") == ""
+    assert stack.sys.get("lib.podcasts_dir") == ""
 
-    # The configured folder drives position saving, not the built-in names.
     mpd = stack.mpd
     play(mpd, BOOK)
     mpd.cmd("seekcur 12")
@@ -150,3 +142,21 @@ def test_none_disables_standard_folder(stack):
     mpd.wait(lambda s: s["state"] == "pause", what="paused")
     time.sleep(1.5)
     assert saved_pos(stack, BOOK) == 0
+
+
+@pytest.mark.parametrize("stack", ["std"], indirect=True)
+def test_cleared_folder_does_not_restore(stack):
+    mpd = stack.mpd
+    play(mpd, BOOK)
+    mpd.cmd("seekcur 12")
+    mpd.wait(lambda s: elapsed(s) >= 11, what="book at ~12s")
+    mpd.cmd("pause 1")
+    mpd.wait(lambda s: s["state"] == "pause", what="paused")
+    until(lambda: saved_pos(stack, BOOK) >= 11, "book position saved", timeout=20)
+
+    # Once the folder is cleared the track is music: do not restore the old
+    # position.
+    stack.sys.set("lib.audiobooks_dir", "none")
+    play(mpd, BOOK)
+    time.sleep(2)
+    assert elapsed(mpd.status()) < 6

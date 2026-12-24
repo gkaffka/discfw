@@ -60,7 +60,9 @@ def value_text(e, val):
     if e["key"] == "time.zone":
         return val
     if e["key"] in CONTENT_DIRS:
-        return val if val and val != "none" else "None"
+        if not val:
+            return "Audiobooks" if e["key"] == "lib.audiobooks_dir" else "Podcasts"
+        return val if val != "none" else "None"
     if e["type"] == "bool":
         return "On" if val == "1" else "Off"
     if e["type"] == "int":
@@ -291,8 +293,9 @@ def test_string_rows_type(stack, ui, dsys, page):
 @pytest.mark.parametrize("page", ["library"])
 def test_content_dir_rows(stack, ui, dsys, page):
     open_enabled(ui, dsys, page)
-    for key, label in (("lib.audiobooks_dir", "Audiobooks folder"), ("lib.podcasts_dir", "Podcasts folder")):
-        wait_row(ui, label, "None")
+    for key, label, std in (("lib.audiobooks_dir", "Audiobooks folder", "Audiobooks"),
+                            ("lib.podcasts_dir", "Podcasts folder", "Podcasts")):
+        wait_row(ui, label, std)
         st = open_row(ui, label)
         assert (st["modalk"], st["modalt"]) == ("menu", label)
         assert texts(ui) == ["Choose in Folders…", "Clear"]

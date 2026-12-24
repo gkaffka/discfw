@@ -223,19 +223,6 @@ static void rel_of_root(const char *abs, char *out, size_t len)
 		snprintf(out, len, "%s", abs);
 }
 
-/* 0 = not marked, 1 = audiobooks, 2 = podcasts */
-static int mark_state(const char *abs)
-{
-	char rel[2048];
-
-	rel_of_root(abs, rel, sizeof(rel));
-	if (!strcasecmp(rel, set_get("lib.audiobooks_dir")))
-		return 1;
-	if (!strcasecmp(rel, set_get("lib.podcasts_dir")))
-		return 2;
-	return 0;
-}
-
 struct mark_ctx {
 	char rel[2048];
 };
@@ -253,6 +240,20 @@ static bool std_folder(const char *rel, bool books)
 		if (n == strlen(names[i]) && !strncasecmp(rel, names[i], n))
 			return true;
 	return false;
+}
+
+/* 0 = not marked, 1 = audiobooks, 2 = podcasts */
+static int mark_state(const char *abs)
+{
+	const char *b = set_get("lib.audiobooks_dir"), *p = set_get("lib.podcasts_dir");
+	char rel[2048];
+
+	rel_of_root(abs, rel, sizeof(rel));
+	if (!strcasecmp(rel, b) || (!b[0] && std_folder(rel, true)))
+		return 1;
+	if (!strcasecmp(rel, p) || (!p[0] && std_folder(rel, false)))
+		return 2;
+	return 0;
 }
 
 /* Drop the mark of this kind for the folder. Empty is the default, which

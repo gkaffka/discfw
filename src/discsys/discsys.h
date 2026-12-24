@@ -105,8 +105,7 @@ void state_flush(void);
 enum content_kind { CK_MUSIC, CK_BOOK, CK_PODCAST };
 enum content_kind content_kind_of(const char *uri);
 void positions_init(void);
-void positions_observe(struct mpd_connection *c, const char *uri, int sid, int pos_s, int dur_s, enum play_state st,
-		       bool pos_known);
+void positions_observe(struct mpd_connection *c, const char *uri, int sid, int pos_s, int dur_s, enum play_state st);
 int positions_get(const char *uri);
 void positions_save(const char *uri, int pos_s, int dur_s);
 void positions_del(const char *uri);
@@ -119,7 +118,7 @@ struct mpd_connection *mpdc(void);
 bool mpdc_ok(void);
 bool mpdc_connected(void);
 void mpdc_report(const char *what);
-void mpdc_refresh(bool player, bool mixer);
+void mpdc_refresh(bool player);
 void mpdc_seek_async(int song_id, int pos_s);
 void mpdc_apply_order(void);
 void mpdc_apply_replaygain(void);

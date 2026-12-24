@@ -15,8 +15,7 @@
 #define IDLE_MASK (MPD_IDLE_PLAYER | MPD_IDLE_MIXER | MPD_IDLE_OUTPUT | MPD_IDLE_OPTIONS | MPD_IDLE_QUEUE)
 
 static struct mpd_connection *cmd, *idle;
-static enum mpd_idle idle_pending;
-static guint idle_src, idle_refresh_src, retry_src;
+static guint idle_src, retry_src;
 
 static struct mpd_connection *connect_mpd(unsigned timeout_ms)
 {
@@ -72,10 +71,9 @@ void mpdc_report(const char *what)
 		logmsg(LOG_WARNING, "mpd %s: %s", what, mpd_connection_get_error_message(cmd));
 }
 
-static bool bt_track_of_mpd(struct mpd_connection *c)
+static void bt_track_of_song(const struct mpd_song *s)
 {
 	struct bt_track t = { 0 };
-	struct mpd_song *s = mpd_run_current_song(c);
 	const char *tag;
 
 	if (s) {
@@ -97,24 +95,20 @@ static bool bt_track_of_mpd(struct mpd_connection *c)
 		if ((tag = mpd_song_get_tag(s, MPD_TAG_TRACK, 0)))
 			sscanf(tag, "%u/%u", &t.no, &t.total);
 		t.dur_ms = mpd_song_get_duration_ms(s);
-		mpd_song_free(s);
-	} else if (mpd_connection_get_error(c) != MPD_ERROR_SUCCESS) {
-		mpdc_report("current_song");
-		return false;
 	}
 	bt_track(&t);
-	return true;
 }
 
-void mpdc_refresh(bool player, bool mixer)
+void mpdc_refresh(bool player)
 {
 	struct mpd_connection *c = mpdc();
 	struct mpd_status *s;
+	struct mpd_song *song = NULL;
 	enum play_state prev = sys.play;
 	static int last_song = -2;
-	int song, song_id;
-	int vol = 0;
-	int elapsed = 0;
+	static char *last_uri;
+	static int last_dur;
+	int song_id, vol = 0, elapsed = 0;
 	bool err;
 
 	if (!c || !(s = mpd_run_status(c))) {
@@ -134,46 +128,47 @@ void mpdc_refresh(bool player, bool mixer)
 	default:
 		sys.play = PS_UNKNOWN;
 	}
-	song = mpd_status_get_song_id(s);
-	song_id = song;
+	song_id = mpd_status_get_song_id(s);
 	vol = mpd_status_get_volume(s);
 	elapsed = mpd_status_get_elapsed_ms(s);
 	err = mpd_status_get_error(s) != NULL;
 	mpd_status_free(s);
-	/* React to the mixer only when a mixer event (or the connect sync)
-	 * asked for it: a poll between an output loss and its event would
-	 * otherwise announce the volume with the stale output. */
-	if (mixer && vol >= 0 && vol != sys.volume && sys.outputs_enabled == 1)
+	if (vol >= 0 && vol != sys.volume && sys.outputs_enabled == 1)
 		volume_on_mixer(vol);
-	if (song != last_song && bt_track_of_mpd(c))
-		last_song = song;
+	if (song_id != last_song) {
+		/* One request for the new song: Bluetooth and positions both
+		 * use it. Same-song events take the URI and duration from
+		 * status alone; nothing here. */
+		song = mpd_run_current_song(c);
+		if (!song && mpd_connection_get_error(c) != MPD_ERROR_SUCCESS) {
+			mpdc_report("current_song");
+			return;
+		}
+		if (song && song_id >= 0 && (unsigned)song_id != mpd_song_get_id(song)) {
+			/* The queue changed between the two requests: ignore
+			 * this event, the next one has the right data. */
+			mpd_song_free(song);
+			return;
+		}
+		bt_track_of_song(song);
+		g_free(last_uri);
+		last_uri = song ? g_strdup(mpd_song_get_uri(song)) : NULL;
+		last_dur = song ? (int)(mpd_song_get_duration_ms(song) / 1000) : 0;
+		last_song = song_id;
+		if (song) {
+			mpd_song_free(song);
+			song = NULL;
+		}
+	}
 	if (prev != sys.play) {
 		output_on_play(prev, err);
 		power_on_play_state();
 		bt_play_state();
 	}
-	if (player) {
-		struct mpd_song *song = mpd_run_current_song(c);
-
-		bt_position(elapsed);
-		if (song) {
-			unsigned id = mpd_song_get_id(song);
-			/* The status and the song come from two separate
-			 * requests; when a queue change slips between them the
-			 * elapsed time belongs to another track. The song is
-			 * the newer side, so trust its identity but treat the
-			 * position as unknown. */
-			bool mixed = song_id >= 0 && (unsigned)song_id != id;
-
-			positions_observe(c, mpd_song_get_uri(song), (int)id, elapsed / 1000,
-					  (int)(mpd_song_get_duration_ms(song) / 1000), sys.play, !mixed);
-			mpd_song_free(song);
-		} else if (mpd_connection_get_error(c) != MPD_ERROR_SUCCESS) {
-			mpdc_report("current_song");
-		} else {
-			positions_observe(c, NULL, -1, 0, 0, sys.play, true);
-		}
-	}
+	if (!player)
+		return;
+	bt_position(elapsed);
+	positions_observe(c, last_uri, song_id, elapsed / 1000, last_dur, sys.play);
 }
 
 void mpdc_apply_order(void)
@@ -247,32 +242,12 @@ static void resume_policy(void)
 
 static void idle_close(void)
 {
-	if (idle_refresh_src)
-		g_source_remove(idle_refresh_src);
-	idle_refresh_src = 0;
-	idle_pending = 0;
 	if (idle_src)
 		g_source_remove(idle_src);
 	idle_src = 0;
 	if (idle)
 		mpd_connection_free(idle);
 	idle = NULL;
-}
-
-static gboolean do_idle_refresh(gpointer data)
-{
-	enum mpd_idle ev = idle_pending;
-
-	(void)data;
-	idle_pending = 0;
-	idle_refresh_src = 0;
-	if (ev & MPD_IDLE_OUTPUT) {
-		volume_output_changed();
-		output_update();
-	}
-	if (ev & (MPD_IDLE_PLAYER | MPD_IDLE_MIXER | MPD_IDLE_OPTIONS | MPD_IDLE_QUEUE))
-		mpdc_refresh((ev & MPD_IDLE_PLAYER) != 0, (ev & MPD_IDLE_MIXER) != 0);
-	return G_SOURCE_REMOVE;
 }
 
 static gboolean on_idle(gint fd, GIOCondition cond, gpointer data)
@@ -286,14 +261,14 @@ static gboolean on_idle(gint fd, GIOCondition cond, gpointer data)
 	ev = mpd_recv_idle(idle, false);
 	if (!ev && mpd_connection_get_error(idle) != MPD_ERROR_SUCCESS)
 		goto lost;
-	/* Re-arm before dispatching: the refresh queries another connection
-	 * for up to a second, and no event may arrive while no idle command
-	 * is outstanding. */
+	if (ev & MPD_IDLE_OUTPUT) {
+		volume_output_changed();
+		output_update();
+	}
+	if (ev & (MPD_IDLE_PLAYER | MPD_IDLE_MIXER | MPD_IDLE_OPTIONS | MPD_IDLE_QUEUE))
+		mpdc_refresh((ev & MPD_IDLE_PLAYER) != 0);
 	if (!mpd_send_idle_mask(idle, IDLE_MASK))
 		goto lost;
-	idle_pending |= ev;
-	if (idle_pending && !idle_refresh_src)
-		idle_refresh_src = g_idle_add(do_idle_refresh, NULL);
 	return G_SOURCE_CONTINUE;
 lost:
 	logmsg(LOG_WARNING, "mpd idle connection lost");
@@ -323,7 +298,7 @@ static gboolean try_connect(gpointer data)
 	library_on_mpd();
 	volume_output_changed();
 	volume_on_mpd_connect();
-	mpdc_refresh(true, true);
+	mpdc_refresh(true);
 	output_update();
 	return G_SOURCE_REMOVE;
 }
@@ -354,6 +329,20 @@ static gpointer seek_thread(gpointer data)
 		struct mpd_status *st;
 
 		mpd_connection_set_timeout(c, TIMEOUT_MS);
+		/* seekid does not fail when the song is not current: MPD switches
+		 * to it and plays. Check right before the seek. */
+		st = mpd_run_status(c);
+		if (!st) {
+			goto out;
+		}
+		{
+			bool same = mpd_status_get_song_id(st) == (int)r->song_id;
+			bool stopped = mpd_status_get_state(st) == MPD_STATE_STOP;
+
+			mpd_status_free(st);
+			if (!same || stopped)
+				goto out;
+		}
 		if (mpd_run_seek_id(c, r->song_id, r->pos))
 			goto out;
 		logmsg(LOG_WARNING, "mpd seek to %ds failed", r->pos);
@@ -384,12 +373,16 @@ out:
 void mpdc_seek_async(int song_id, int pos_s)
 {
 	struct seek_req *r = g_new0(struct seek_req, 1);
+	GThread *t;
 
 	/* the path helpers use a static ring: take the socket path here */
 	r->sock = g_strdup(MPD_SOCK);
 	r->song_id = (unsigned)song_id;
 	r->pos = pos_s;
-	if (!g_thread_try_new("discfw-mpd-seek", seek_thread, r, NULL)) {
+	t = g_thread_try_new("discfw-mpd-seek", seek_thread, r, NULL);
+	if (t)
+		g_thread_unref(t);
+	else {
 		logmsg(LOG_WARNING, "mpd seek thread failed");
 		g_free(r->sock);
 		g_free(r);

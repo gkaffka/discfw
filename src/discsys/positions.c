@@ -319,8 +319,7 @@ void positions_save_now(void)
 		positions_save(cur_uri, calculated_pos(), cur_dur_s);
 }
 
-void positions_observe(struct mpd_connection *c, const char *uri, int sid, int pos_s, int dur_s, enum play_state st,
-		       bool pos_known)
+void positions_observe(struct mpd_connection *c, const char *uri, int sid, int pos_s, int dur_s, enum play_state st)
 {
 	/* The song id changes whenever the track is queued again, so a replay
 	 * of the same file counts as a new track while a seek does not. */
@@ -329,6 +328,25 @@ void positions_observe(struct mpd_connection *c, const char *uri, int sid, int p
 	enum play_state prev = cur_state;
 
 	(void)c;
+	/* Music has no position: when the old and the new track are both
+	 * music, only keep the track fields in step. */
+	if ((!key || content_kind_of(key) == CK_MUSIC) &&
+	    (!cur_uri || content_kind_of(cur_uri) == CK_MUSIC)) {
+		g_free(cur_uri);
+		cur_uri = key;
+		cur_sid = key ? sid : -1;
+		cur_pos_s = 0;
+		cur_dur_s = key ? dur_s : 0;
+		last_elapsed_s = 0;
+		last_elapsed_at_ms = now_ms();
+		restore_armed = false;
+		if (hb_src) {
+			g_source_remove(hb_src);
+			hb_src = 0;
+		}
+		cur_state = st;
+		return;
+	}
 	if (new_track) {
 		/* Save the outgoing track's calculated position (steady playback
 		 * sends no events) before the track fields change. */
@@ -351,7 +369,7 @@ void positions_observe(struct mpd_connection *c, const char *uri, int sid, int p
 		cur_dur_s = dur_s;
 	}
 	g_free(key);
-	if (pos_known && (st == PS_PLAY || st == PS_PAUSE) && pos_s > 0) {
+	if ((st == PS_PLAY || st == PS_PAUSE) && pos_s > 0) {
 		cur_pos_s = pos_s;
 		last_elapsed_s = pos_s;
 		last_elapsed_at_ms = now_ms();
@@ -360,19 +378,18 @@ void positions_observe(struct mpd_connection *c, const char *uri, int sid, int p
 	/* Past the restore window there is nothing to restore (a pause after
 	 * a seek, or events that merged into one observation); disarm first
 	 * so the position may be saved again below. */
-	if (restore_armed && pos_known && pos_s > RESTORE_WINDOW_S)
+	if (restore_armed && pos_s > RESTORE_WINDOW_S)
 		restore_armed = false;
 
 	/* Save the progress of the track that is already under way. A track
-	 * that just appeared (new_track) has no progress yet, and a mixed
-	 * snapshot (pos_known off) carries another track's elapsed time:
-	 * saving either would store a bogus position and can delete the
-	 * restored one. While a restore is armed the current track must not
-	 * be saved either: its first observation (a pause at 0 after a
-	 * resume-seek to 0, say) would delete the position about to be
-	 * restored. A merged batch can make the first observation a pause
-	 * past 0: that is real progress and is saved. */
-	if (!restore_armed && pos_known && cur_uri && content_kind_of(cur_uri) != CK_MUSIC) {
+	 * that just appeared (new_track) has no progress yet: saving it would
+	 * store a bogus position and can delete the restored one. While a
+	 * restore is armed the current track must not be saved either: its
+	 * first observation (a pause at 0 after a resume-seek to 0, say)
+	 * would delete the position about to be restored. A merged batch can
+	 * make the first observation a pause past 0: that is real progress
+	 * and is saved. */
+	if (!restore_armed && cur_uri && content_kind_of(cur_uri) != CK_MUSIC) {
 		if (st == PS_PAUSE && (!new_track || pos_s >= POS_MIN_S))
 			positions_save(cur_uri, pos_s, dur_s);
 		else if (st == PS_STOP && !new_track && prev != PS_STOP && prev != PS_UNKNOWN)
@@ -381,11 +398,10 @@ void positions_observe(struct mpd_connection *c, const char *uri, int sid, int p
 			positions_save(cur_uri, pos_s, dur_s); /* seeks while playing land here */
 	}
 
-	if (restore_armed && st == PS_PLAY && cur_uri) {
+	if (restore_armed && st == PS_PLAY && cur_uri && content_kind_of(cur_uri) != CK_MUSIC) {
 		int saved = positions_get(cur_uri);
-		int at = pos_known ? pos_s : 0;
 
-		if (at > RESTORE_WINDOW_S) {
+		if (pos_s > RESTORE_WINDOW_S) {
 			restore_armed = false; /* already listening, don't yank */
 		} else if (saved >= POS_MIN_S && (cur_dur_s == 0 || saved < cur_dur_s - POS_END_MARGIN_S)) {
 			/* The seek runs off the main loop: a decoder that

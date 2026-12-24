@@ -660,7 +660,12 @@ static void row(void *ctx, int idx, struct vrow *r)
 			snprintf(r->sub, sizeof(r->sub), "%s", set_get("time.zone"));
 		else if (content_dir_key(set_defs[s->def].key)) {
 			const char *v = set_get(set_defs[s->def].key);
-			snprintf(r->sub, sizeof(r->sub), "%s", v[0] && strcasecmp(v, "none") ? v : "None");
+			if (!v[0])
+				/* empty means the standard names */
+				snprintf(r->sub, sizeof(r->sub), "%s",
+					 !strcmp(set_defs[s->def].key, "lib.audiobooks_dir") ? "Audiobooks" : "Podcasts");
+			else
+				snprintf(r->sub, sizeof(r->sub), "%s", strcasecmp(v, "none") ? v : "None");
 		} else
 			value_text(&set_defs[s->def], r->sub, sizeof(r->sub));
 		if (!strcmp(set_defs[s->def].key, "ui.accent")) {

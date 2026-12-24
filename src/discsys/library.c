@@ -2,13 +2,11 @@
 
 #include <disc/paths.h>
 #include <disc/settings.h>
-#include <dirent.h>
 #include <fcntl.h>
 #include <glib-unix.h>
 #include <mpd/client.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <syslog.h>
 #include <unistd.h>
 
@@ -53,72 +51,6 @@ static unsigned cid_hash(const char *s)
 	while (*s)
 		h = (h ^ (unsigned char)*s++) * 16777619u;
 	return h & 0x7fffffff;
-}
-
-static bool dir_exists(const char *path)
-{
-	struct stat st;
-
-	return !stat(path, &st) && S_ISDIR(st.st_mode);
-}
-
-/* Case-insensitive look for a well-known folder name at the card root. */
-static bool root_dir_named(const char *want, char *out, size_t len)
-{
-	DIR *d = opendir(disc_music_root());
-	struct dirent *e;
-	bool found = false;
-
-	if (!d)
-		return false;
-	while ((e = readdir(d)))
-		if (!strcasecmp(e->d_name, want)) {
-			snprintf(out, len, "%s", e->d_name);
-			char path[4096];
-			snprintf(path, sizeof(path), "%s/%s", disc_music_root(), out);
-			if ((found = dir_exists(path)))
-				break;
-		}
-	closedir(d);
-	return found;
-}
-
-/* Auto-set the audiobooks and podcasts folders from well-known names at the
- * card root, and drop saved paths that the current card no longer has. Runs on
- * every mount and boot, so a swapped card resets both settings. */
-static void content_dirs_check(void)
-{
-	static const char *const book_names[] = { "audiobooks", "audiobook", NULL };
-	static const char *const pod_names[] = { "podcasts", "podcast", NULL };
-	static const char *const keys[] = { "lib.audiobooks_dir", "lib.podcasts_dir" };
-	static const char *const *const tables[] = { book_names, pod_names };
-	char path[4096];
-
-	for (int i = 0; i < 2; i++) {
-		const char *cur = set_get(keys[i]);
-		bool ok = false;
-
-		if (cur && *cur) {
-			/* "none" is the user's explicit clear: keep it. */
-			if (!strcasecmp(cur, "none")) {
-				ok = true;
-			} else {
-				snprintf(path, sizeof(path), "%s/%s", disc_music_root(), cur);
-				if (!(ok = dir_exists(path)))
-					cfg_set(keys[i], "");
-			}
-		}
-		if (ok)
-			continue;
-		for (int j = 0; tables[i][j]; j++) {
-			char name[256];
-
-			if (root_dir_named(tables[i][j], name, sizeof(name))) {
-				cfg_set(keys[i], name);
-				break;
-			}
-		}
-	}
 }
 
 bool library_update(const char *reason)
@@ -176,7 +108,6 @@ static void check(const char *reason)
 
 	if (!mounted || !mpd_seen)
 		return;
-	content_dirs_check();
 	/* Positions belong to one card: clear them even when scanning is
 	 * manual, or card A's positions would apply to card B's files. */
 	card_id(cid, sizeof(cid));
