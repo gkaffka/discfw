@@ -341,6 +341,12 @@ void positions_observe(struct mpd_connection *c, const char *uri, int sid, int p
 		last_elapsed_at_ms = now_ms();
 	}
 
+	/* Past the restore window there is nothing to restore (a pause after
+	 * a seek, or events that merged into one observation); disarm first
+	 * so the position may be saved again below. */
+	if (restore_armed && pos_known && pos_s > RESTORE_WINDOW_S)
+		restore_armed = false;
+
 	/* Save the progress of the track that is already under way. A track
 	 * that just appeared (new_track) has no progress yet, and a mixed
 	 * snapshot (pos_known off) carries another track's elapsed time:
@@ -348,13 +354,14 @@ void positions_observe(struct mpd_connection *c, const char *uri, int sid, int p
 	 * restored one. While a restore is armed the current track must not
 	 * be saved either: its first observation (a pause at 0 after a
 	 * resume-seek to 0, say) would delete the position about to be
-	 * restored. */
-	if (!new_track && !restore_armed && pos_known && cur_uri && content_kind_of(cur_uri) != CK_MUSIC) {
-		if (st == PS_PAUSE)
+	 * restored. A merged batch can make the first observation a pause
+	 * past 0: that is real progress and is saved. */
+	if (!restore_armed && pos_known && cur_uri && content_kind_of(cur_uri) != CK_MUSIC) {
+		if (st == PS_PAUSE && (!new_track || pos_s >= POS_MIN_S))
 			positions_save(cur_uri, pos_s, dur_s);
-		else if (st == PS_STOP && prev != PS_STOP && prev != PS_UNKNOWN)
+		else if (st == PS_STOP && !new_track && prev != PS_STOP && prev != PS_UNKNOWN)
 			positions_save(cur_uri, cur_pos_s, cur_dur_s);
-		else if (st == PS_PLAY && prev == PS_PLAY)
+		else if (st == PS_PLAY && (prev == PS_PLAY || (new_track && pos_s >= POS_MIN_S)))
 			positions_save(cur_uri, pos_s, dur_s); /* seeks while playing land here */
 	}
 

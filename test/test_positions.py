@@ -3,6 +3,7 @@ import time
 
 import pytest
 
+from harness.clients import MpdError
 from harness.media import tone
 from harness.stack import Stack, build_database
 from harness.util import until
@@ -58,6 +59,16 @@ def play(mpd, path):
     return mpd.wait(lambda s: s["state"] == "play", what="playing")
 
 
+def seek(mpd, sec):
+    """MPD refuses seekcur until the decoder has opened the file."""
+    for _ in range(50):
+        try:
+            return mpd.cmd(f"seekcur {sec}")
+        except MpdError:
+            time.sleep(0.05)
+    raise MpdError(f"seekcur {sec}: decoder never became ready")
+
+
 def positions_text(stack):
     path = os.path.join(stack.data, "positions")
     if not os.path.exists(path):
@@ -77,7 +88,7 @@ def saved_pos(stack, uri):
 def test_audiobook_position_restored_after_switch(pos_stack):
     mpd = pos_stack.mpd
     play(mpd, BOOK)
-    mpd.cmd("seekcur 12")
+    seek(mpd, 12)
     mpd.wait(lambda s: elapsed(s) >= 11, what="book at ~12s")
     mpd.cmd("pause 1")
     mpd.wait(lambda s: s["state"] == "pause", what="paused")
@@ -92,7 +103,7 @@ def test_audiobook_position_restored_after_switch(pos_stack):
 def test_music_position_not_restored(pos_stack):
     mpd = pos_stack.mpd
     play(mpd, MUSIC)
-    mpd.cmd("seekcur 8")
+    seek(mpd, 8)
     mpd.wait(lambda s: elapsed(s) >= 7, what="music at ~8s")
     mpd.cmd("pause 1")
     mpd.wait(lambda s: s["state"] == "pause", what="paused")
@@ -118,7 +129,7 @@ def test_positions_file_capped(pos_media, artifacts):
     try:
         mpd = stack.mpd
         play(mpd, BOOK)
-        mpd.cmd("seekcur 12")
+        seek(mpd, 12)
         mpd.wait(lambda s: elapsed(s) >= 11, what="book at ~12s")
         mpd.cmd("pause 1")
         until(lambda: saved_pos(stack, BOOK) >= 11, "positions flushed", timeout=25)
