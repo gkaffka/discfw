@@ -143,3 +143,58 @@ def test_positions_file_capped(pos_media, artifacts):
         errors = stack.health()
         errors += [e for e in stack.stop() if e not in errors]
         assert not errors, "\n".join(errors)
+
+
+def test_stop_without_pause_saves_position(pos_stack):
+    mpd = pos_stack.mpd
+    play(mpd, BOOK)
+    mpd.wait(lambda s: elapsed(s) >= 11, timeout=15, what="book past 11s")
+    mpd.cmd("stop")
+    until(lambda: saved_pos(pos_stack, BOOK) >= 11, "stop position saved", timeout=20)
+
+
+def test_track_change_saves_calculated_position(pos_stack):
+    mpd = pos_stack.mpd
+    play(mpd, BOOK)
+    mpd.wait(lambda s: elapsed(s) >= 11, timeout=15, what="book past 11s")
+    play(mpd, MUSIC)
+    until(lambda: saved_pos(pos_stack, BOOK) >= 11, "track change position saved", timeout=20)
+    assert saved_pos(pos_stack, MUSIC) == 0
+
+
+def test_file_uri_outside_database_saves_position(pos_stack):
+    stack = pos_stack
+    mpd = stack.mpd
+    rel = "audiobooks/Unscanned/01 New.flac"
+    tone(os.path.join(stack.music, rel), seconds=40,
+         tags={"title": "New", "artist": "A", "album": "B"})
+    link = os.path.join(stack.run, "sdfile")
+    if not os.path.exists(link):
+        os.symlink(stack.music, link)
+    mpd.cmd("clear")
+    mpd.cmd(f'add "file://{link}/{rel}"')
+    mpd.cmd("play 0")
+    mpd.wait(lambda s: s["state"] == "play", what="playing")
+    seek(mpd, 12)
+    mpd.wait(lambda s: elapsed(s) >= 11, what="at ~12s")
+    mpd.cmd("pause 1")
+    mpd.wait(lambda s: s["state"] == "pause", what="paused")
+    until(lambda: saved_pos(stack, rel) >= 11, "file:// position saved", timeout=20)
+
+
+def test_power_off_saves_calculated_position(pos_media, artifacts):
+    music, db = pos_media
+    stack = Stack(music, db, artifacts, discui=False).start()
+    try:
+        stack.expect_exit["discsys"] = True
+        mpd = stack.mpd
+        play(mpd, BOOK)
+        mpd.wait(lambda s: elapsed(s) >= 11, timeout=15, what="book past 11s")
+        stack.sys.cmd("poweroff")
+        until(lambda: saved_pos(stack, BOOK) >= 11, "position saved on power off", timeout=20)
+        p = stack.procs["discsys"].p
+        until(lambda: p.poll() is not None, "discsys exited", timeout=10)
+    finally:
+        errors = stack.health()
+        errors += [e for e in stack.stop() if e not in errors]
+        assert not errors, "\n".join(errors)

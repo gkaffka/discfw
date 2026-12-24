@@ -240,6 +240,35 @@ struct mark_ctx {
 	char rel[2048];
 };
 
+/* Does the folder carry the default name for this kind? content_kind_of()
+ * falls back to those names when the setting is empty. */
+static bool std_folder(const char *rel, bool books)
+{
+	static const char *const book_names[] = { "audiobooks", "audiobook" };
+	static const char *const pod_names[] = { "podcasts", "podcast" };
+	const char *const *names = books ? book_names : pod_names;
+	size_t n = strcspn(rel, "/");
+
+	for (int i = 0; i < 2; i++)
+		if (n == strlen(names[i]) && !strncasecmp(rel, names[i], n))
+			return true;
+	return false;
+}
+
+/* Drop the mark of this kind for the folder. Empty is the default, which
+ * would fall back to the standard name and keep matching; store "none" so
+ * the folder really becomes music (and auto-detection does not set it). */
+static void drop_mark(const char *key, const char *rel)
+{
+	bool books = !strcmp(key, "lib.audiobooks_dir");
+	const char *cur = set_get(key);
+
+	if (!strcasecmp(rel, cur))
+		sysc_set(key, std_folder(rel, books) ? "none" : "");
+	else if (!cur[0] && std_folder(rel, books))
+		sysc_set(key, "none");
+}
+
 static void mark_picked(int idx, void *ctx)
 {
 	struct mark_ctx *k = ctx;
@@ -247,15 +276,12 @@ static void mark_picked(int idx, void *ctx)
 	static const char *const other[] = { NULL, "lib.podcasts_dir", "lib.audiobooks_dir" };
 
 	if (idx == 0) {
-		if (!strcasecmp(k->rel, set_get("lib.audiobooks_dir")))
-			sysc_set("lib.audiobooks_dir", "");
-		if (!strcasecmp(k->rel, set_get("lib.podcasts_dir")))
-			sysc_set("lib.podcasts_dir", "");
+		drop_mark("lib.audiobooks_dir", k->rel);
+		drop_mark("lib.podcasts_dir", k->rel);
 		ui_toast("Mark cleared");
 	} else {
 		sysc_set(keys[idx], k->rel);
-		if (!strcasecmp(k->rel, set_get(other[idx])))
-			sysc_set(other[idx], "");
+		drop_mark(other[idx], k->rel);
 		ui_toast(idx == 1 ? "Marked as audiobooks" : "Marked as podcasts");
 	}
 	free(k);

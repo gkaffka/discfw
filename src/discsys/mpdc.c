@@ -335,29 +335,65 @@ static void schedule_retry(void)
 }
 
 /* A seek can block for seconds on a decoder that cannot seek; run it on its
- * own connection and thread so keys and volume never wait for it. If the seek
- * fails, start the track again from 0 and do not seek again. */
+ * own connection and thread so keys and volume never wait for it. The song id
+ * keeps it from seeking whatever track became current in the meantime; if it
+ * fails, restart the track from 0 and do not seek again. */
+struct seek_req {
+	char *sock;
+	unsigned song_id;
+	int pos;
+};
+
 static gpointer seek_thread(gpointer data)
 {
-	struct mpd_connection *c = connect_mpd(TIMEOUT_MS);
-	int pos = GPOINTER_TO_INT(data);
+	struct seek_req *r = data;
+	struct mpd_connection *c;
 
-	if (c) {
-		if (!mpd_run_seek_current(c, pos, false)) {
-			logmsg(LOG_WARNING, "mpd seek to %ds failed, restarting track", pos);
-			mpd_connection_clear_error(c);
-			mpd_run_stop(c);
-			mpd_run_play(c);
+	c = mpd_connection_new(r->sock, 0, TIMEOUT_MS);
+	if (c && mpd_connection_get_error(c) == MPD_ERROR_SUCCESS) {
+		struct mpd_status *st;
+
+		mpd_connection_set_timeout(c, TIMEOUT_MS);
+		if (mpd_run_seek_id(c, r->song_id, r->pos))
+			goto out;
+		logmsg(LOG_WARNING, "mpd seek to %ds failed", r->pos);
+		mpd_connection_clear_error(c);
+		/* only restart if this song is still current and MPD still
+		 * plays it: the user may have stopped or moved on */
+		st = mpd_run_status(c);
+		if (st) {
+			bool same = mpd_status_get_song_id(st) == (int)r->song_id;
+			bool playing = mpd_status_get_state(st) == MPD_STATE_PLAY;
+
+			mpd_status_free(st);
+			if (same && playing) {
+				logmsg(LOG_WARNING, "restarting track from 0");
+				mpd_run_stop(c);
+				mpd_run_play(c);
+			}
 		}
-		mpd_connection_free(c);
 	}
+out:
+	if (c)
+		mpd_connection_free(c);
+	g_free(r->sock);
+	g_free(r);
 	return NULL;
 }
 
-void mpdc_seek_async(int pos_s)
+void mpdc_seek_async(int song_id, int pos_s)
 {
-	if (!g_thread_try_new("discfw-mpd-seek", seek_thread, GINT_TO_POINTER(pos_s), NULL))
+	struct seek_req *r = g_new0(struct seek_req, 1);
+
+	/* the path helpers use a static ring: take the socket path here */
+	r->sock = g_strdup(MPD_SOCK);
+	r->song_id = (unsigned)song_id;
+	r->pos = pos_s;
+	if (!g_thread_try_new("discfw-mpd-seek", seek_thread, r, NULL)) {
 		logmsg(LOG_WARNING, "mpd seek thread failed");
+		g_free(r->sock);
+		g_free(r);
+	}
 }
 
 void mpdc_init(void)

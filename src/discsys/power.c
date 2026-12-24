@@ -313,6 +313,9 @@ void power_off(bool reboot)
 	ev_kv(&b);
 	if ((c = mpdc()) && sys.play == PS_PLAY)
 		mpd_run_pause(c, true);
+	/* The pause event will not arrive before the flush (and rcK unmounts
+	 * /usr/data right after), so save the calculated position here. */
+	positions_save_now();
 	cfg_flush();
 	sync();
 	if (keys_power_held())

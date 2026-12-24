@@ -111,6 +111,7 @@ int positions_get(const char *uri);
 void positions_save(const char *uri, int pos_s, int dur_s);
 void positions_del(const char *uri);
 void positions_flush(void);
+void positions_save_now(void);
 void positions_on_card(int cid_hash);
 
 void mpdc_init(void);
@@ -119,7 +120,7 @@ bool mpdc_ok(void);
 bool mpdc_connected(void);
 void mpdc_report(const char *what);
 void mpdc_refresh(bool player, bool mixer);
-void mpdc_seek_async(int pos_s);
+void mpdc_seek_async(int song_id, int pos_s);
 void mpdc_apply_order(void);
 void mpdc_apply_replaygain(void);
 void mpdc_apply_crossfade(void);

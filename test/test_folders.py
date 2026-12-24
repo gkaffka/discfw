@@ -271,6 +271,30 @@ def test_folder_mark_as_audiobooks(stack, ui, dsys):
     until(lambda: dsys.get("lib.audiobooks_dir") == "", "setting cleared", timeout=10)
 
 
+@pytest.mark.stack(copy_music=True, files={"music/Audiobooks/Book/01.flac": ""})
+def test_standard_folder_mark_clears_to_none(stack, ui, dsys):
+    until(lambda: dsys.get("lib.audiobooks_dir") == "Audiobooks", "audiobooks auto-detected", timeout=10)
+    ui.folder(stack.music)
+    ui.holdt("Audiobooks")
+    assert "Marked as Audiobooks…" in texts(ui)
+    pick(ui, "Marked as Audiobooks…")
+    n = ui.state()["toastn"]
+    pick(ui, "Nothing (music)")
+    assert ui.wait_toast(n)["toast"] == "Mark cleared"
+    until(lambda: dsys.get("lib.audiobooks_dir") == "none", "cleared to none", timeout=10)
+
+    # marking a standard-named folder as the other kind clears this key to none
+    dsys.set("lib.audiobooks_dir", "")
+    ui.holdt("Audiobooks")
+    assert "Mark as…" in texts(ui)
+    pick(ui, "Mark as…")
+    n = ui.state()["toastn"]
+    pick(ui, "Podcasts")
+    assert ui.wait_toast(n)["toast"] == "Marked as podcasts"
+    until(lambda: dsys.get("lib.podcasts_dir") == "Audiobooks", "podcasts set", timeout=10)
+    until(lambda: dsys.get("lib.audiobooks_dir") == "none", "audiobooks suppressed", timeout=10)
+
+
 @ONCE
 def test_folder_hold_menu(stack, ui, mpd):
     ui.folder(f"{stack.music}/Alpha Band")

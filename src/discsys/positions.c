@@ -293,18 +293,30 @@ void positions_on_card(int hash)
 }
 
 /* Folders plays files that are not in the MPD database under a file:// uri
- * with the absolute path. The key is always the path relative to the music
- * root, so both forms share one position. */
+ * with the absolute path (through the sdfile link). The key is always the
+ * path relative to the music root, so both forms share one position. */
 static char *uri_key(const char *uri)
 {
 	const char *root = disc_music_root();
-	size_t rn = strlen(root);
+	const char *link = disc_run_path("sdfile");
+	size_t rn = strlen(root), ln = strlen(link);
 
 	if (uri && !strncmp(uri, "file://", 7))
 		uri += 7;
-	if (uri && !strncmp(uri, root, rn) && uri[rn] == '/')
+	if (uri && ln && !strncmp(uri, link, ln) && uri[ln] == '/')
+		uri += ln + 1;
+	else if (uri && !strncmp(uri, root, rn) && uri[rn] == '/')
 		uri += rn + 1;
 	return g_strdup(uri ? uri : "");
+}
+
+/* Save the current track's position, calculated from the last reported
+ * elapsed time: for paths that cannot wait for the next MPD event (power-off
+ * pauses MPD and flushes settings before the pause event arrives). */
+void positions_save_now(void)
+{
+	if (cur_uri)
+		positions_save(cur_uri, calculated_pos(), cur_dur_s);
 }
 
 void positions_observe(struct mpd_connection *c, const char *uri, int sid, int pos_s, int dur_s, enum play_state st,
@@ -318,8 +330,12 @@ void positions_observe(struct mpd_connection *c, const char *uri, int sid, int p
 
 	(void)c;
 	if (new_track) {
-		if (cur_uri && cur_pos_s >= POS_MIN_S)
-			positions_save(cur_uri, cur_pos_s, cur_dur_s);
+		/* Save the outgoing track's calculated position (steady playback
+		 * sends no events) before the track fields change. */
+		int old_pos = cur_uri ? calculated_pos() : 0;
+
+		if (cur_uri && old_pos >= POS_MIN_S)
+			positions_save(cur_uri, old_pos, cur_dur_s);
 		g_free(cur_uri);
 		cur_uri = key;
 		key = NULL;
@@ -360,7 +376,7 @@ void positions_observe(struct mpd_connection *c, const char *uri, int sid, int p
 		if (st == PS_PAUSE && (!new_track || pos_s >= POS_MIN_S))
 			positions_save(cur_uri, pos_s, dur_s);
 		else if (st == PS_STOP && !new_track && prev != PS_STOP && prev != PS_UNKNOWN)
-			positions_save(cur_uri, cur_pos_s, cur_dur_s);
+			positions_save(cur_uri, calculated_pos(), cur_dur_s);
 		else if (st == PS_PLAY && (prev == PS_PLAY || (new_track && pos_s >= POS_MIN_S)))
 			positions_save(cur_uri, pos_s, dur_s); /* seeks while playing land here */
 	}
@@ -375,7 +391,7 @@ void positions_observe(struct mpd_connection *c, const char *uri, int sid, int p
 			/* The seek runs off the main loop: a decoder that
 			 * cannot seek must not stall keys and volume. MPD
 			 * keeps the seek until the decoder is ready. */
-			mpdc_seek_async(saved);
+			mpdc_seek_async(cur_sid, saved);
 			restore_armed = false;
 			logmsg(LOG_INFO, "positions: resume %s at %ds", cur_uri, saved);
 		} else {
