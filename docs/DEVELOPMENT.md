@@ -721,6 +721,7 @@ The test scripts are in `/usr/libexec/discfw-test/` on the player. Their source 
 | `lyricstest.sh LIST [OUT]` | plays each URI in LIST and prints the lyrics that discui found: lines, synced, source, encoding, lookup ms. Changes the queue. |
 | `hwprobe.sh` | read-only hardware overview |
 | `msctest.sh` | USB mass storage together with the serial port, from a RAM disk. Run it detached. It removes its changes automatically. |
+| `filtertest.sh` | DAC filters, on both kernels. Sets each filter, plays silence and reads the filter register of the 2 DACs. Disconnect headphones first. |
 | `spdiftest.sh [SECONDS] [RATE...]` | S/PDIF output, on both kernels. Plays a quiet tone at each rate. Checks the DMA pace, the clock, the transmitter and that the DACs stay off. Disconnect headphones first. |
 | `usbdactest.sh [URI]` | the external USB DAC, over SSH. Asks you to connect and disconnect the DAC. Checks the role, the 5 V, the sound card, the routing, the rate, the volume, the pause on loss and the battery current. |
 | `airplaytest.sh` | AirPlay receiver mode over SSH, with a Mac: services, ports, session, PCM rate and pace, volumes, battery current |

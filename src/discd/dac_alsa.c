@@ -51,22 +51,15 @@ static int alsa_volume(int left, int right)
 
 static int alsa_filter(int filter)
 {
-	static const bool bits[][3] = { [CS43131_FILTER_FAST_LL] = { 0, 0, 0 }, [CS43131_FILTER_SLOW_LL] = { 1, 0, 0 },
-					[CS43131_FILTER_SLOW_PC] = { 1, 1, 0 }, [CS43131_FILTER_FAST_PC] = { 0, 1, 0 },
-					[CS43131_FILTER_NOS] = { 0, 0, 1 } };
-	static bool warned;
+	static const bool bits[][4] = { [CS43131_FILTER_FAST_LL] = { 0, 0, 0, 0 }, [CS43131_FILTER_SLOW_LL] = { 1, 0, 0, 0 },
+					[CS43131_FILTER_SLOW_PC] = { 1, 1, 0, 0 }, [CS43131_FILTER_FAST_PC] = { 0, 1, 0, 0 },
+					[CS43131_FILTER_NOS] = { 0, 0, 1, 0 },	   [CS43131_FILTER_WIDEBAND_FF] = { 0, 0, 0, 1 } };
+	static const char *const names[] = { "PCM Filter Speed", "PCM Phase Compensation", "PCM Nonoversample Emulate", "PCM Wideband Flatness" };
 
-	if (filter >= (int)(sizeof(bits) / sizeof(bits[0]))) {
-		if (!warned)
-			syslog(LOG_WARNING, "DAC filter %d: not on this kernel", filter);
-		warned = true;
-		return 0;
-	}
 	for (int i = 0; i < 2; i++)
-		if (write_ctl(chips[i], "PCM Filter Speed", bits[filter][0], 0, false) ||
-		    write_ctl(chips[i], "PCM Phase Compensation", bits[filter][1], 0, false) ||
-		    write_ctl(chips[i], "PCM Nonoversample Emulate", bits[filter][2], 0, false))
-			return -1;
+		for (int k = 0; k < 4; k++)
+			if (write_ctl(chips[i], names[k], bits[filter][k], 0, false))
+				return -1;
 	return 0;
 }
 

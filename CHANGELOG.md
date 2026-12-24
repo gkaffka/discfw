@@ -7,6 +7,8 @@
 
 ### Fixed
 
+- DAC filter: the player set an incorrect filter for each option except the default (Fast, low latency). Three of the options also cut the treble of 44.1 kHz music. Each option now sets the correct filter.
+
 ### Misc
 
 ## [1.0.2] - 2026-12-21 

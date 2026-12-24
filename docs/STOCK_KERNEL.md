@@ -64,7 +64,7 @@ The ioctl type is `'M'`, with a 1-byte payload. Header: [`src/discd/cs43131_ioct
 | `_IOW(0x36)` | C | Sample rate code of chip C. Then it sleeps 150 ms and powers up the 2 chips. |
 | `_IO(0x2f)` | A | low power: mute, power down, amplifiers off |
 | `_IO(0x30)` | A | power down |
-| `_IOW(0x3e)`, `_IOW(0x40)` | A, C | digital filter: 0 fast low-latency, 1 slow low-latency, 2 slow phase-compensated, 3 fast phase-compensated, 4 NOS, 5 wideband |
+| `_IOW(0x3e)`, `_IOW(0x40)` | A, C | digital filter. The byte goes directly to `PCM_FILT_OPT` (0x090000): 0x00 fast low-latency, 0x80 slow low-latency, 0xC0 slow phase-compensated, 0x40 fast phase-compensated, 0x20 NOS, 0x02 wideband. FiiO's wideband is the fast low-latency filter with the high-pass filter. It does not set the wideband bit of the chip (0x04). |
 | `_IOW(0x46)` | A | DRE on or off |
 | `_IO(0x28)`, `_IO(0x2b)` | A, C | Health check. If the chip is not healthy, it resets the chip. On A, it sleeps 500 ms. |
 | `_IOW(0x38)`, `_IOW(0x3c)` | A, C | mode: 0 PCM, 1 DoP, 3 force a full re-init |

@@ -569,6 +569,7 @@ On the player, `/usr/libexec/discfw-test/rtptest.sh [SOAK_MIN]` does the same st
 - When you disconnect the last headphone plug (3.5 mm or 4.4 mm), playback pauses. `audio.pause_jack_out` controls this. It is on by default.
 - When you connect the plug again, playback does not continue. This has no effect on Bluetooth.
 - `audio.balance` sets the DAC balance. `audio.filter` and `audio.dre` set the digital filter and the DRE of the internal DAC.
+- The `wideband` filter is different on the 2 kernels. On the stock kernel, it is FiiO's version: the fast low-latency filter, which also removes DC offset. On Linux 7.4, it sets the wideband mode of the DAC at 192 kHz. At other rates, it is the same as `fast_ll`.
 - When the output changes to Bluetooth or to an external USB DAC, the internal DAC powers down immediately.
 - **S/PDIF:**
   - `audio.spdif` sends coaxial S/PDIF out of the 3.5 mm jack, instead of analog audio.

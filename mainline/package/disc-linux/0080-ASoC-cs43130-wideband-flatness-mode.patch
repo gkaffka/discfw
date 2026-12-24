@@ -1,0 +1,151 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Oleg Antonyan <oleg.b.antonyan@gmail.com>
+Date: Wed, 23 Dec 2026 23:05:00 +0100
+Subject: [PATCH] ASoC: cs43130: wideband flatness mode
+
+A control for PCM_WBF_EN of the CS43131 and CS43198. The datasheet permits the
+mode only at 192 kHz, so the driver sets the bit for streams of that rate and
+clears it for all others. The bit may change only while PDN_HP is set: when the
+output is still up (pmdown_time, or a control write during a stream), mute it
+with the soft ramp, power it down for the change and up again.
+---
+--- a/sound/soc/codecs/cs43130.c
++++ b/sound/soc/codecs/cs43130.c
+@@ -897,6 +897,81 @@
+ 	return 0;
+ }
+ 
++static const struct reg_sequence pop_free_seq2[] = {
++	{CS43130_DXD1, 0x99},
++	{CS43130_DXD13, 0x20},
++	{CS43130_DXD1, 0},
++};
++
++/*
++ * Per datasheet, wideband flatness mode is for 192 kHz only, and its bit changes
++ * only while the headphone output is powered down.
++ */
++static void cs43130_update_wbf(struct snd_soc_component *component)
++{
++	struct snd_soc_dapm_context *dapm = snd_soc_component_to_dapm(component);
++	struct cs43130_private *cs43130 = snd_soc_component_get_drvdata(component);
++	struct regmap *regmap = cs43130->regmap;
++	unsigned int val, filt, pwdn, path;
++
++	snd_soc_dapm_mutex_lock(dapm);
++
++	val = cs43130->wbf && cs43130->pcm_rate == 192000 ? CS43130_PCM_WBF_EN : 0;
++	regmap_read(regmap, CS43130_PCM_FILT_OPT, &filt);
++	if ((filt & CS43130_PCM_WBF_EN) == val)
++		goto out;
++
++	regmap_read(regmap, CS43130_PWDN_CTL, &pwdn);
++	if (pwdn & CS43130_PDN_HP_MASK) {
++		regmap_update_bits(regmap, CS43130_PCM_FILT_OPT, CS43130_PCM_WBF_EN, val);
++		goto out;
++	}
++
++	regmap_read(regmap, CS43130_PCM_PATH_CTL_1, &path);
++	regmap_update_bits(regmap, CS43130_PCM_PATH_CTL_1, CS43130_PCM_SZC_MASK, CS43130_PCM_SZC_RAMP);
++	regmap_update_bits(regmap, CS43130_PCM_PATH_CTL_1, CS43130_MUTE_MASK, CS43130_MUTE_EN);
++	msleep(150);
++	regmap_update_bits(regmap, CS43130_PWDN_CTL, CS43130_PDN_HP_MASK, CS43130_PDN_HP_MASK);
++	regmap_update_bits(regmap, CS43130_PCM_FILT_OPT, CS43130_PCM_WBF_EN, val);
++	regmap_multi_reg_write(regmap, pop_free_seq2, ARRAY_SIZE(pop_free_seq2));
++	regmap_update_bits(regmap, CS43130_PWDN_CTL, CS43130_PDN_HP_MASK, 0);
++	usleep_range(22000, 22050);
++	regmap_write(regmap, CS43130_DXD1, 0x99);
++	regmap_write(regmap, CS43130_DXD13, 0);
++	regmap_write(regmap, CS43130_DXD1, 0);
++	regmap_write(regmap, CS43130_PCM_PATH_CTL_1, path);
++out:
++	snd_soc_dapm_mutex_unlock(dapm);
++}
++
++static int cs43130_wbf_get(struct snd_kcontrol *kcontrol,
++			   struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
++	struct cs43130_private *cs43130 = snd_soc_component_get_drvdata(component);
++
++	ucontrol->value.integer.value[0] = cs43130->wbf;
++	return 0;
++}
++
++static int cs43130_wbf_put(struct snd_kcontrol *kcontrol,
++			   struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
++	struct cs43130_private *cs43130 = snd_soc_component_get_drvdata(component);
++	bool wbf = ucontrol->value.integer.value[0];
++
++	if (wbf == cs43130->wbf)
++		return 0;
++
++	cs43130->wbf = wbf;
++	cs43130_update_wbf(component);
++	return 1;
++}
++
++static const struct snd_kcontrol_new cs43131_wbf_control =
++	SOC_SINGLE_BOOL_EXT("PCM Wideband Flatness", 0, cs43130_wbf_get, cs43130_wbf_put);
++
+ static int cs43130_hw_params(struct snd_pcm_substream *substream,
+ 				 struct snd_pcm_hw_params *params,
+ 				 struct snd_soc_dai *dai)
+@@ -965,6 +1040,8 @@
+ 			return -EINVAL;
+ 
+ 		regmap_write(cs43130->regmap, CS43130_SP_SRATE, rate_map->val);
++		cs43130->pcm_rate = params_rate(params);
++		cs43130_update_wbf(component);
+ 		break;
+ 	default:
+ 		dev_err(cs43130->dev, "Invalid DAI (%d)\n", dai->id);
+@@ -1194,12 +1271,6 @@
+ 	{CS43130_DXD1, 0},
+ };
+ 
+-static const struct reg_sequence pop_free_seq2[] = {
+-	{CS43130_DXD1, 0x99},
+-	{CS43130_DXD13, 0x20},
+-	{CS43130_DXD1, 0},
+-};
+-
+ static const struct reg_sequence mute_seq[] = {
+ 	{CS43130_DXD1, 0x99},
+ 	{CS43130_DXD3, 0x12},
+@@ -2404,6 +2475,12 @@
+ 	if (!cs43130->has_irq_line)
+ 		snd_soc_dapm_set_idle_bias(snd_soc_component_to_dapm(component), false);
+ 
++	if (cs43130->dev_id == CS43131_CHIP_ID || cs43130->dev_id == CS43198_CHIP_ID) {
++		ret = snd_soc_add_component_controls(component, &cs43131_wbf_control, 1);
++		if (ret)
++			return ret;
++	}
++
+ 	if (cs43130->xtal_ibias != CS43130_XTAL_UNUSED) {
+ 		regmap_update_bits(cs43130->regmap, CS43130_CRYSTAL_SET,
+ 				   CS43130_XTAL_IBIAS_MASK,
+--- a/sound/soc/codecs/cs43130.h
++++ b/sound/soc/codecs/cs43130.h
+@@ -297,6 +297,9 @@
+ /* Reg CS43130_PATH_CTL_1 */
+ #define CS43130_MUTE_MASK		0x03
+ #define CS43130_MUTE_EN			0x03
++#define CS43130_PCM_SZC_MASK		0x30
++#define CS43130_PCM_SZC_RAMP		0x20
++#define CS43130_PCM_WBF_EN		0x04
+ 
+ /* Reg CS43130_DSD_INT_CFG */
+ #define CS43130_DSD_MASTER		0x04
+@@ -512,6 +515,8 @@
+ 	int				xtal_ibias;
+ 	int				mono_ch;
+ 	bool				has_irq_line;
++	bool				wbf;
++	unsigned int			pcm_rate;
+ 
+ 	/* shared by both DAIs */
+ 	struct mutex			clk_mutex;

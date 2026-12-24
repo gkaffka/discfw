@@ -2,6 +2,7 @@
 #include "dac.h"
 
 #include <fcntl.h>
+#include <stdint.h>
 #include <sys/ioctl.h>
 #include <syslog.h>
 #include <unistd.h>
@@ -63,7 +64,12 @@ static int ioctl_rate(int code)
 
 static int ioctl_filter(int filter)
 {
-	return set_u8(fda, CS43131A_SET_FILTER, filter, "A filter") || set_u8(fdc, CS43131C_SET_FILTER, filter, "C filter") ? -1 : 0;
+	static const uint8_t pcm_filt_opt[] = { [CS43131_FILTER_FAST_LL] = 0x00, [CS43131_FILTER_SLOW_LL] = 0x80,
+						[CS43131_FILTER_SLOW_PC] = 0xc0, [CS43131_FILTER_FAST_PC] = 0x40,
+						[CS43131_FILTER_NOS] = 0x20,	 [CS43131_FILTER_WIDEBAND_FF] = 0x02 };
+	uint8_t v = pcm_filt_opt[filter];
+
+	return set_u8(fda, CS43131A_SET_FILTER, v, "A filter") || set_u8(fdc, CS43131C_SET_FILTER, v, "C filter") ? -1 : 0;
 }
 
 static int ioctl_dre(bool on)
@@ -73,7 +79,7 @@ static int ioctl_dre(bool on)
 
 static const struct dac_ops ops = {
 	.pcm_proc = "/proc/asound/card0/pcm3p/sub0/",
-	.init_filter = 2,
+	.init_filter = CS43131_FILTER_WIDEBAND_FF,
 	.open = ioctl_open,
 	.close = ioctl_close,
 	.mute = ioctl_mute,
