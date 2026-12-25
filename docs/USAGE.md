@@ -252,6 +252,16 @@ The player reads lyrics only from the microSD card. It does not use the internet
   - If a file shows incorrect characters, set `lyrics.charset` (Settings → Library → Lyrics encoding). This setting also has Mac, DOS 437, Hebrew and Arabic.
 - Chinese, Japanese and Korean text uses the Droid Sans Fallback font. The player shapes Arabic and Hebrew text and shows it from right to left.
 
+### Audiobooks and podcasts
+
+The player keeps the last position of each audiobook and podcast file. When you play the file again, it continues from that position.
+
+- **Folders:** by default, `Audiobooks` and `Podcasts` at the root of the card, with their subfolders.
+- **Different folder:** in Folders, hold the folder and select "Mark as…". It replaces the default folder. You can set 1 folder for audiobooks and 1 folder for podcasts.
+- **Off:** in Settings → Library, tap "Audiobooks folder" or "Podcasts folder" and select Clear.
+- A file starts from the beginning if you stopped it in the first 10 s or the last 15 s.
+- The player keeps the positions of the last 512 files. If you put in a different card, the player deletes all positions.
+
 ## Wi-Fi
 
 - On the player, go to Settings → Wi-Fi → Networks.
