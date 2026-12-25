@@ -312,9 +312,10 @@ static void schedule_retry(void)
 }
 
 /* A seek can block for seconds on a decoder that cannot seek; run it on its
- * own connection and thread so keys and volume never wait for it. The song id
- * keeps it from seeking whatever track became current in the meantime; if it
- * fails, restart the track from 0 and do not seek again. */
+ * own connection and thread so keys and volume never wait for it. "seekcurid"
+ * checks in MPD that the same song is still playing before the seek, so a
+ * stop or a skip that arrives in between wins. If the seek fails, restart the
+ * track from 0 and do not seek again. */
 struct seek_req {
 	char *sock;
 	unsigned song_id;
@@ -325,27 +326,17 @@ static gpointer seek_thread(gpointer data)
 {
 	struct seek_req *r = data;
 	struct mpd_connection *c;
+	char id[16], pos[16];
 
 	c = mpd_connection_new(r->sock, 0, TIMEOUT_MS);
 	if (c && mpd_connection_get_error(c) == MPD_ERROR_SUCCESS) {
 		struct mpd_status *st;
 
 		mpd_connection_set_timeout(c, TIMEOUT_MS);
-		/* seekid does not fail when the song is not current: MPD switches
-		 * to it and plays. Check right before the seek. */
-		st = mpd_run_status(c);
-		if (!st) {
-			goto out;
-		}
-		{
-			bool same = mpd_status_get_song_id(st) == (int)r->song_id;
-			bool stopped = mpd_status_get_state(st) == MPD_STATE_STOP;
-
-			mpd_status_free(st);
-			if (!same || stopped)
-				goto out;
-		}
-		if (mpd_run_seek_id(c, r->song_id, r->pos))
+		snprintf(id, sizeof(id), "%u", r->song_id);
+		snprintf(pos, sizeof(pos), "%d", r->pos);
+		/* succeeds when there is nothing to seek (stopped or moved on) */
+		if (mpd_send_command(c, "seekcurid", id, pos, NULL) && mpd_response_finish(c))
 			goto out;
 		logmsg(LOG_WARNING, "mpd seek to %ds failed", r->pos);
 		mpd_connection_clear_error(c);
