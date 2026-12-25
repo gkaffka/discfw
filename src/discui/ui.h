@@ -126,6 +126,7 @@ void state_set_int(const char *k, int v);
 #define FAV_PLAYLIST "Favorites"
 void favs_invalidate(void);
 bool favs_has(const char *uri);
+bool favs_same_uri(const char *a, const char *b);
 int favs_toggle(const char *uri);
 int favs_add(char *const *uris, int n);
 int favs_count(void);

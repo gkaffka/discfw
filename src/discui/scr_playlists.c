@@ -2,6 +2,7 @@
 #include "mpdc.h"
 #include "ui.h"
 
+#include <disc/paths.h>
 #include <disc/settings.h>
 
 #include <disc/text.h>
@@ -139,12 +140,15 @@ static void item_picked(int choice, void *ctx)
 		return;
 	switch (choice) {
 	case 0:
-		if (mpdc_playlist_play(p->names[p->target], 0))
-			nav_push(&scr_np, NULL);
-		break;
 	case 1:
-		if (mpdc_playlist_play(p->names[p->target], -1))
+		if (mpdc_list_len(p->names[p->target]) <= 0) {
+			ui_toast("No music here");
+			break;
+		}
+		if (mpdc_playlist_play(p->names[p->target], choice ? -1 : 0))
 			nav_push(&scr_np, NULL);
+		else
+			ui_toast("Could not start playback");
 		break;
 	case 2:
 		ui_text_input("Rename", p->names[p->target], false, renamed, p);
@@ -259,6 +263,10 @@ struct pl {
 
 static bool pl_is_current(const struct pl *p, int idx, const struct item *it)
 {
+	if (!app.mpd.cur.uri[0])
+		return false;
+	if (!strcmp(p->name, FAV_PLAYLIST))
+		return favs_same_uri(it->uri, app.mpd.cur.uri);
 	return idx == app.mpd.song_pos && !strcmp(it->uri, app.mpd.cur.uri) && !strcmp(p->name, app_loaded_playlist());
 }
 
@@ -300,10 +308,12 @@ static void pl_row(void *ctx, int row, struct vrow *r)
 
 static void pl_play(struct pl *p, int idx)
 {
-	if (!strcmp(p->name, app_loaded_playlist()) && app.mpd.queue_len == p->z.n)
+	if (!strcmp(p->name, app_loaded_playlist()) && app.mpd.queue_len == p->z.n) {
 		mpdc_play_pos(idx);
-	else
-		mpdc_playlist_play(p->name, idx);
+	} else if (!mpdc_playlist_play(p->name, idx)) {
+		ui_toast("Could not start playback");
+		return;
+	}
 	nav_push(&scr_np, NULL);
 }
 
@@ -421,10 +431,20 @@ static void pl_title_picked(int idx, void *ctx)
 
 	switch (idx) {
 	case 0:
+		if (!p->z.n) {
+			ui_toast("No music here");
+			break;
+		}
 		if (mpdc_playlist_play(p->name, 0))
 			nav_push(&scr_np, NULL);
+		else
+			ui_toast("Could not start playback");
 		break;
 	case 1:
+		if (!p->z.n) {
+			ui_toast("No music here");
+			break;
+		}
 		if (p->z.n > SORT_MAX) {
 			ui_toast("Too many songs to sort");
 			break;
@@ -564,10 +584,22 @@ void playlist_add_uris(char *const *uris, int n, const char *suggest, const char
 				a->uris[a->n++] = dup;
 		} else if (uris[i][0] == '/') {
 			char *rel = mpdc_uri_for_path(uris[i]);
-			if (rel && rel[0])
+			if (rel && rel[0]) {
 				a->uris[a->n++] = rel;
-			else
+			} else {
+				const char *sd = disc_run_path("sdfile");
+				size_t sl = strlen(sd);
 				free(rel);
+				if (!strncmp(uris[i], sd, sl) && uris[i][sl] == '/') {
+					char buf[2200];
+					int r = snprintf(buf, sizeof(buf), "file://%s", uris[i]);
+					if (r > 0 && (size_t)r < sizeof(buf)) {
+						char *dup = strdup(buf);
+						if (dup)
+							a->uris[a->n++] = dup;
+					}
+				}
+			}
 		}
 	}
 	if (!a->n) {

@@ -3,6 +3,7 @@
 
 #include <disc/m3u.h>
 #include <disc/paths.h>
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -59,12 +60,6 @@ static bool store_uri(const char *uri, const char *key, char *out, size_t len)
 	return r >= 0 && (size_t)r < len;
 }
 
-static void detach_if_loaded(void)
-{
-	if (!strcmp(app_loaded_playlist(), FAV_PLAYLIST))
-		mpdc_set_origin("");
-}
-
 static void cache_clear(void)
 {
 	if (keys)
@@ -89,9 +84,24 @@ static bool ensure_loaded(void)
 	cache_clear();
 	dirty = false;
 	r = snprintf(path, sizeof(path), "%s/%s.m3u", disc_data_path("mpd/playlists"), FAV_PLAYLIST);
-	if (r < 0 || (size_t)r >= sizeof(path))
+	if (r < 0 || (size_t)r >= sizeof(path)) {
+		dirty = true;
 		return false;
-	if (m3u_read_entries(path, &entries) <= 0)
+	}
+	errno = 0;
+	r = m3u_read_entries(path, &entries);
+	if (r < 0) {
+		if (errno == ENOENT)
+			return true;
+		dirty = true;
+		return false;
+	}
+	if (entries.missing) {
+		cache_clear();
+		dirty = true;
+		return false;
+	}
+	if (!r)
 		return true;
 	if ((size_t)entries.n > M3U_MAX) {
 		cache_clear();
@@ -162,6 +172,20 @@ bool favs_has(const char *uri)
 	return find_key(k) >= 0;
 }
 
+bool favs_same_uri(const char *a, const char *b)
+{
+	char ka[2048], kb[2048];
+	const char *na, *nb;
+
+	if (!a || !a[0] || !b || !b[0])
+		return false;
+	if (!strcmp(a, b))
+		return true;
+	na = norm_key(a, ka, sizeof(ka));
+	nb = norm_key(b, kb, sizeof(kb));
+	return na && nb && !strcmp(na, nb);
+}
+
 int favs_add(char *const *uris, int n)
 {
 	char key[2048], store[2048];
@@ -174,6 +198,8 @@ int favs_add(char *const *uris, int n)
 		return 0;
 	if ((size_t)n > M3U_MAX || !ensure_loaded())
 		return -1;
+	if (entries.n >= M3U_MAX)
+		return 0;
 	need = ((size_t)n + 1) * 2;
 	while (seen_cap < need) {
 		if (seen_cap > SIZE_MAX / 2)
@@ -204,7 +230,7 @@ int favs_add(char *const *uris, int n)
 			}
 			j = (j + 1) & (seen_cap - 1);
 		}
-		if (dup || !store_uri(uris[i], k, store, sizeof(store)))
+		if (dup || entries.n + n_out >= M3U_MAX || !store_uri(uris[i], k, store, sizeof(store)))
 			continue;
 		seen[n_out] = strdup(k);
 		out_uris[n_out] = strdup(store);
@@ -214,11 +240,8 @@ int favs_add(char *const *uris, int n)
 		}
 		seen_ht[j] = n_out++;
 	}
-	if (n_out > 0) {
+	if (n_out > 0)
 		r = mpdc_stored_append(FAV_PLAYLIST, out_uris, n_out);
-		if (r >= 0)
-			detach_if_loaded();
-	}
 out:
 	for (int i = 0; i < n; i++) {
 		free(out_uris ? out_uris[i] : NULL);
@@ -245,17 +268,31 @@ int favs_toggle(const char *uri)
 		return -1;
 	}
 	if (find_key(k) >= 0) {
-		for (int i = entries.n - 1; i >= 0; i--) {
-			if (keys[i] && !strcmp(keys[i], k) && !mpdc_stored_remove(FAV_PLAYLIST, i)) {
-				dirty = true;
-				ui_toast("Could not update favorites");
-				return -1;
-			}
+		char **keep = entries.n ? calloc((size_t)entries.n, sizeof(char *)) : NULL;
+		int n_keep = 0;
+		bool ok;
+
+		if (entries.n && !keep) {
+			ui_toast("Could not update favorites");
+			return -1;
 		}
-		detach_if_loaded();
-		app_notify(EV_PLAYLISTS);
+		for (int i = 0; i < entries.n; i++) {
+			if (!keys[i] || strcmp(keys[i], k))
+				keep[n_keep++] = entries.uris[i];
+		}
+		ok = mpdc_stored_replace(FAV_PLAYLIST, keep, n_keep);
+		free(keep);
+		if (!ok) {
+			dirty = true;
+			ui_toast("Could not update favorites");
+			return -1;
+		}
 		ui_toast("Removed from favorites");
 		return 0;
+	}
+	if (entries.n >= M3U_MAX) {
+		ui_toast("Favorites is full");
+		return -1;
 	}
 	if (!store_uri(uri, k, store, sizeof(store))) {
 		ui_toast("Cannot favorite this song");
@@ -266,7 +303,6 @@ int favs_toggle(const char *uri)
 		ui_toast("Could not save favorites");
 		return -1;
 	}
-	detach_if_loaded();
 	ui_toast("Added to favorites");
 	return 1;
 }

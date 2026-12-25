@@ -74,10 +74,13 @@ static void on_event(uint32_t evs, void *ctx)
 {
 	struct queue *q = ctx;
 
-	if (evs & (EV_QUEUE | EV_SETTINGS))
+	if (evs & (EV_QUEUE | EV_SETTINGS)) {
 		reload(q, false);
-	else
+	} else {
+		if (evs & EV_PLAYLISTS)
+			set_title(q);
 		vlist_refresh(q->list);
+	}
 }
 
 static void click(void *ctx, int row)
@@ -252,7 +255,7 @@ static lv_obj_t *create(void *arg)
 	lv_obj_set_pos(q->list, 0, CONTENT_Y);
 	vlist_set_empty(q->list, "Queue is empty");
 	reload(q, true);
-	app_listen(q->scr, EV_QUEUE | EV_SONG | EV_STATUS | EV_SETTINGS, on_event, q);
+	app_listen(q->scr, EV_QUEUE | EV_PLAYLISTS | EV_SONG | EV_STATUS | EV_SETTINGS, on_event, q);
 	lv_obj_add_event_cb(q->scr, on_delete, LV_EVENT_DELETE, q);
 	return q->scr;
 }

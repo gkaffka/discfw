@@ -210,8 +210,15 @@ static void test_write(void)
 	m3u_result_free(&v);
 	CHECK(m3u_read_entries("/nonexistent/x.m3u", &v) == -1 && !v.n && !v.uris);
 	snprintf(path, sizeof(path), "%s/count.m3u", dir);
-	write_file(path, "#EXTM3U\nA/1.flac\n\n\r\nB/2.flac\r\n#x\nC/3.flac", 41);
+	write_file(path, "\xef\xbb\xbf  #EXTM3U\n  \t \nA/1.flac  \n\n\r\n\tB/2.flac\r\n  #x\nC/3.flac", 56);
 	CHECK(m3u_count(path) == 3);
+	n = m3u_read_entries(path, &v);
+	CHECK(n == 3 && !strcmp(v.uris[0], "A/1.flac") && !strcmp(v.uris[1], "B/2.flac") && !strcmp(v.uris[2], "C/3.flac"));
+	m3u_result_free(&v);
+	CHECK(m3u_write(dir, "count", b, 1, M3U_APPEND));
+	n = m3u_read_entries(path, &v);
+	CHECK(n == 4 && !strcmp(v.uris[2], "C/3.flac") && !strcmp(v.uris[3], "B/3.flac"));
+	m3u_result_free(&v);
 	CHECK(m3u_count("/nonexistent/x.m3u") == -1);
 	snprintf(path, sizeof(path), "%s/Road Trip.m3u.new", dir);
 	CHECK(access(path, F_OK));
