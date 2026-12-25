@@ -13,7 +13,7 @@ This page shows how to use the UI, the buttons, the settings, the network, Bluet
 - **Lock screen:** it shows when the screen comes on. The `lock.*` settings control it. Swipe up to unlock.
 - **Long names:** they scroll automatically. `ui.marquee` sets which names scroll: all, only the song that plays, or off. To scroll a name manually, hold its row and drag sideways.
 - **Current song:** tap it in a list to open Now playing. This works in Folders, Library, Queue and playlists. Playback continues from the current position. If the song is paused, it continues.
-- **Now playing:** to seek, hold the cover and turn it. 1 full turn = 1 minute. `ui.cover_mode` sets the cover style: none, static, rotating or vinyl. Tap ≡ to open the menu.
+- **Now playing:** to seek, hold the cover and turn it. 1 full turn = 1 minute. `ui.cover_mode` sets the cover style: none, static, rotating or vinyl. Tap ♡ to add or remove the current song from the `Favorites` playlist. Tap ≡ to open the menu.
 - **Cover and lyrics:**
   - Tap the cover to show it full screen.
   - If the song has [lyrics](#lyrics), swipe left or tap the dots to show them. The view opens on the page that you saw last.
@@ -41,6 +41,7 @@ This page shows how to use the UI, the buttons, the settings, the network, Bluet
 
 - The sections are:
   - Search.
+  - Favorites: opens the `Favorites` MPD playlist. Add or remove tracks with ♡ on Now playing or from the hold menu of a track in Folders, Library, Queue or other playlists.
   - Artists. `lib.artist_tag` sets the tag.
   - Albums.
   - Songs: all songs, by title.
@@ -52,7 +53,7 @@ This page shows how to use the UI, the buttons, the settings, the network, Bluet
 - Search looks in the artist, album and title. It ignores the letter case only for Latin letters.
 - Recently added uses the "added" time of MPD. After a full scan or a reset, it shows the songs in the sequence of the scan.
 - To open the menu of a row, hold the row. To open the menu of the list, tap the title. The menus have: play, shuffle, add to queue, add to playlist, open folder.
-- Hold Songs, Recently added or Hi-res to open a menu for all of their songs.
+- Hold Favorites, Songs, Recently added or Hi-res to open a menu for all of their songs.
 
 ### Queue and playlists
 
