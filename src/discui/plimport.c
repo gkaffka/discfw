@@ -58,6 +58,12 @@ static void job_free(struct job *j)
 	free(j);
 }
 
+static bool needs_abs(const char *uri)
+{
+	return uri[0] == '#' || uri[0] == ' ' || uri[0] == '\t' ||
+	       ((unsigned char)uri[0] == 0xef && (unsigned char)uri[1] == 0xbb && (unsigned char)uri[2] == 0xbf);
+}
+
 static bool write_pl(const char *name, char *const *uris, int n, enum m3u_mode mode)
 {
 	char **norm = NULL;
@@ -68,7 +74,7 @@ static bool write_pl(const char *name, char *const *uris, int n, enum m3u_mode m
 		if (!norm)
 			return false;
 		for (int i = 0; i < n; i++) {
-			if (uris[i][0] == '#') {
+			if (needs_abs(uris[i])) {
 				char buf[4200];
 				int r = snprintf(buf, sizeof(buf), "%s/%s", root, uris[i]);
 				if (r < 0 || (size_t)r >= sizeof(buf) || buf[0] != '/' || !(norm[i] = strdup(buf))) {

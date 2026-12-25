@@ -642,3 +642,118 @@ def test_external_m3u_bom_and_comments_remove_exact_track(stack, ui, mpd):
     ui.tap_row("Remove")
     until(lambda: tracks(ui) == ["Left", "Long Song"], "removed exact track despite BOM/comments")
     assert mpd.playlist("Favorites") == [LEFT, LONG]
+
+
+@pytest.mark.stack(settings={"play.through_folders": "1", "play.order": "seq"})
+def test_play_through_folders_survives_queue_edit(stack, ui, mpd):
+    ui.folder(f"{stack.music}/Alpha Band/First Light")
+    ui.tapt("01 Dawn.flac")
+    mpd.wait(lambda s: s["state"] == "play", what="Dawn playing")
+    before = len(mpd.queue_files())
+    assert before == 4
+
+    # Edit the queue while playing a folder: folder origin must survive so playing the last song still extends.
+    ui.goto("queue")
+    ui.hold_row("Morning Road")
+    ui.tap_row("Remove")
+    until(lambda: len(mpd.queue_files()) == 3, "removed Morning Road from queue")
+    ui.tap_row("Dusk")
+    until(lambda: len(mpd.queue_files()) > 3, "next folder appended after queue edit")
+
+
+def test_tap_current_song_in_other_playlist_continues_after_queue_edit(ui, mpd):
+    for u in (LONG, DAWN):
+        mpd.cmd(f'playlistadd "Mix" "{u}"')
+
+    ui.goto("playlists")
+    ui.tap_row("Mix")
+    ui.tap_row("Long Song")
+    ui.wait(lambda s: s["title"] == "Long Song" and s["state"] == PLAY, what="Long Song playing")
+    mpd.cmd("seekcur 5")
+    song_id = mpd.status()["songid"]
+
+    # Add another song to the queue, then open Mix and tap the currently playing song.
+    mpd.cmd(f'add "{LEFT}"')
+    queue_before = mpd.queue_files()
+    ui.goto("playlists")
+    ui.tap_row("Mix")
+    until(lambda: [r.text for r in ui.rows().items if r.active] == ["Long Song"], "Long Song marked current in Mix")
+    ui.tap_row("Long Song")
+    ui.wait(lambda s: s["nav"].endswith("nowplaying"), what="opened now playing")
+    cur = mpd.status()
+    assert cur["songid"] == song_id
+    assert float(cur["elapsed"]) >= 4.0
+    assert mpd.queue_files() == queue_before
+
+
+@pytest.mark.stack(copy_music=True)
+def test_heart_on_mpdignored_file_from_folders_plays_in_favorites(stack, ui, mpd):
+    ign = f"{stack.music}/Ignored"
+    os.makedirs(ign, exist_ok=True)
+    with open(f"{ign}/.mpdignore", "w") as f:
+        f.write("*\n")
+    shutil.copy(f"{stack.music}/{LONG}", f"{ign}/01.flac")
+    mpd.cmd("update")
+    until(lambda: mpd.status().get("updating_db") is None, "MPD db update")
+
+    # Play the ignored file from Folders, then tap the heart on Now playing.
+    ui.folder(ign)
+    ui.tapt("01.flac")
+    st = ui.wait(lambda s: s["nav"].endswith("nowplaying") and s["state"] == PLAY, what="ignored file playing")
+    b = fav_button(ui)
+    assert b.text == "♡"
+    ui.tap(b.x, b.y)
+    assert ui.wait_toast(st["toastn"])["toast"] == "Added to favorites"
+    assert ui.wait(lambda s: s["fav"] == 1 and s["favn"] == 1, what="ignored file favorited")["fav"] == 1
+    assert fav_button(ui).text == "♥"
+
+    # Clear queue and play from Favorites: MPD must actually play the file (not skip it).
+    mpd.cmd("clear")
+    open_favorites(ui)
+    ui.tap_row("Long Song")
+    st = ui.wait(lambda s: s["nav"].endswith("nowplaying") and s["state"] == PLAY, what="ignored favorite plays")
+    assert mpd.status()["state"] == "play"
+    assert fav_button(ui).text == "♥"
+
+
+@pytest.mark.stack(copy_music=True)
+def test_favorite_leading_space_path(stack, ui, mpd):
+    os.makedirs(f"{stack.music}/ Live", exist_ok=True)
+    shutil.copy(f"{stack.music}/{LONG}", f"{stack.music}/ Live/01.flac")
+    mpd.cmd("update")
+    until(lambda: mpd.status().get("updating_db") is None, "MPD db update")
+
+    uri = " Live/01.flac"
+    mpd.cmd(f'add "{uri}"')
+    mpd.cmd("play 0")
+    ui.goto("nowplaying")
+    st = ui.wait(lambda s: s["title"] == "Long Song" and s["state"] == PLAY, what="leading-space track playing")
+    b = fav_button(ui)
+    assert b.text == "♡"
+    ui.tap(b.x, b.y)
+    assert ui.wait_toast(st["toastn"])["toast"] == "Added to favorites"
+    assert ui.wait(lambda s: s["fav"] == 1 and s["favn"] == 1, what="leading-space track favorited")["fav"] == 1
+    assert fav_button(ui).text == "♥"
+
+    # Sorting and removing another favorite must preserve the leading-space track.
+    mpd.cmd(f'playlistadd "Favorites" "{DAWN}"')
+    open_favorites(ui)
+    until(lambda: tracks(ui) == ["Long Song", "Dawn"], "both favorites listed")
+    title_tap(ui)
+    ui.tap_row("Sort…")
+    ui.tap_row("Title")
+    until(lambda: tracks(ui) == ["Dawn", "Long Song"], "sorted with leading-space track intact")
+    ui.hold_row("Dawn")
+    ui.tap_row("Remove")
+    until(lambda: tracks(ui) == ["Long Song"], "leading-space track survived Remove")
+    assert mpd.playlist("Favorites") == [uri]
+
+    # Tapping heart again unfavorites cleanly instead of duplicating.
+    ui.goto("nowplaying")
+    n = ui.state()["toastn"]
+    b = fav_button(ui)
+    assert b.text == "♥"
+    ui.tap(b.x, b.y)
+    assert ui.wait_toast(n)["toast"] == "Removed from favorites"
+    assert mpd.playlist("Favorites") == []
+    assert ui.wait(lambda s: s["fav"] == 0 and s["favn"] == 0, what="leading-space track removed")["fav"] == 0

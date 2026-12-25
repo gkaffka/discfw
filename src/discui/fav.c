@@ -44,15 +44,29 @@ static const char *norm_key(const char *uri, char *buf, size_t len)
 	return r >= 0 && (size_t)r < len ? buf : NULL;
 }
 
+static bool is_sdfile(const char *uri)
+{
+	const char *sd = disc_run_path("sdfile");
+	size_t n = strlen(sd);
+
+	return !strncmp(uri, sd, n) && uri[n] == '/';
+}
+
+static bool needs_abs(const char *rel)
+{
+	return rel[0] == '#' || rel[0] == ' ' || rel[0] == '\t' ||
+	       ((unsigned char)rel[0] == 0xef && (unsigned char)rel[1] == 0xbb && (unsigned char)rel[2] == 0xbf);
+}
+
 static bool store_uri(const char *uri, const char *key, char *out, size_t len)
 {
 	int r;
 
-	if (!strncmp(uri, "file://", 7)) {
+	if (!strncmp(uri, "file://", 7) || is_sdfile(uri)) {
 		r = snprintf(out, len, "%s", uri);
 		return r >= 0 && (size_t)r < len;
 	}
-	if (key[0] == '#') {
+	if (needs_abs(key)) {
 		r = snprintf(out, len, "%s/%s", disc_music_root(), key);
 		return r > 0 && (size_t)r < len && out[0] == '/';
 	}

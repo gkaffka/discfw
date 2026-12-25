@@ -292,7 +292,7 @@ void mpdc_refresh(void)
 		app.mpd.total_ms = app.mpd.cur.duration_ms;
 	if (app.mpd.queue_version != prev_qv) {
 		ev |= EV_QUEUE;
-		if (was_connected && prev_qv && app.mpd.queue_version != expected_queue_version && origin[0])
+		if (was_connected && prev_qv && app.mpd.queue_version != expected_queue_version && app_loaded_playlist()[0])
 			origin_clear();
 		expected_queue_version = 0;
 	}
@@ -796,6 +796,12 @@ int mpdc_append_uris(char *const *uris, int n)
 	return added;
 }
 
+static bool needs_abs(const char *uri)
+{
+	return uri[0] == '#' || uri[0] == ' ' || uri[0] == '\t' ||
+	       ((unsigned char)uri[0] == 0xef && (unsigned char)uri[1] == 0xbb && (unsigned char)uri[2] == 0xbf);
+}
+
 static bool playlist_write_raw(const char *name, char *const *uris, int n, bool append)
 {
 	char **norm = NULL;
@@ -806,7 +812,7 @@ static bool playlist_write_raw(const char *name, char *const *uris, int n, bool 
 		if (!norm)
 			return false;
 		for (int i = 0; i < n; i++) {
-			if (uris[i][0] == '#') {
+			if (needs_abs(uris[i])) {
 				char buf[2048];
 				int r = snprintf(buf, sizeof(buf), "%s/%s", disc_music_root(), uris[i]);
 				if (r < 0 || (size_t)r >= sizeof(buf) || buf[0] != '/' || !(norm[i] = strdup(buf))) {

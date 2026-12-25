@@ -261,13 +261,9 @@ struct pl {
 	int n_presets;
 };
 
-static bool pl_is_current(const struct pl *p, int idx, const struct item *it)
+static bool pl_is_current(const struct item *it)
 {
-	if (!app.mpd.cur.uri[0])
-		return false;
-	if (!strcmp(p->name, FAV_PLAYLIST))
-		return favs_same_uri(it->uri, app.mpd.cur.uri);
-	return idx == app.mpd.song_pos && !strcmp(it->uri, app.mpd.cur.uri) && !strcmp(p->name, app_loaded_playlist());
+	return app.mpd.cur.uri[0] && favs_same_uri(it->uri, app.mpd.cur.uri);
 }
 
 static void pl_reload(struct pl *p)
@@ -297,7 +293,7 @@ static void pl_row(void *ctx, int row, struct vrow *r)
 
 	const struct item *it = pager_at(&p->z, idx);
 
-	r->active = it && pl_is_current(p, idx, it);
+	r->active = it && pl_is_current(it);
 	if (!it)
 		return;
 	snprintf(r->text, sizeof(r->text), "%s", song_label(it, buf, sizeof(buf)));
@@ -323,7 +319,7 @@ static void pl_click(void *ctx, int row)
 	int idx = groups_track_at(&p->g, row);
 	const struct item *it = pager_at(&p->z, idx);
 
-	if (idx >= 0 && !np_continue(it && pl_is_current(p, idx, it)))
+	if (idx >= 0 && !np_continue(it && pl_is_current(it)))
 		pl_play(p, idx);
 }
 
