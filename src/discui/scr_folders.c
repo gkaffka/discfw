@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 enum pending_op { PEND_NONE, PEND_CREATE, PEND_APPEND };
 
@@ -211,6 +212,91 @@ static void rel_of(const char *dir, char *out, size_t len)
 	free(rel);
 }
 
+/* Folder path relative to the card root, as stored in the settings. */
+static void rel_of_root(const char *abs, char *out, size_t len)
+{
+	size_t n = strlen(root());
+
+	if (!strncmp(abs, root(), n) && abs[n] == '/')
+		snprintf(out, len, "%s", abs + n + 1);
+	else
+		snprintf(out, len, "%s", abs);
+}
+
+struct mark_ctx {
+	char rel[2048];
+};
+
+/* Does the folder carry the default name for this kind? content_kind_of()
+ * falls back to those names when the setting is empty. */
+static bool std_folder(const char *rel, bool books)
+{
+	static const char *const book_names[] = { "audiobooks", "audiobook" };
+	static const char *const pod_names[] = { "podcasts", "podcast" };
+	const char *const *names = books ? book_names : pod_names;
+	size_t n = strlen(rel);
+
+	for (int i = 0; i < 2; i++)
+		if (n == strlen(names[i]) && !strncasecmp(rel, names[i], n))
+			return true;
+	return false;
+}
+
+/* 0 = not marked, 1 = audiobooks, 2 = podcasts */
+static int mark_state(const char *abs)
+{
+	const char *b = set_get("lib.audiobooks_dir"), *p = set_get("lib.podcasts_dir");
+	char rel[2048];
+
+	rel_of_root(abs, rel, sizeof(rel));
+	if (!strcasecmp(rel, b) || (!b[0] && std_folder(rel, true)))
+		return 1;
+	if (!strcasecmp(rel, p) || (!p[0] && std_folder(rel, false)))
+		return 2;
+	return 0;
+}
+
+/* Drop the mark of this kind for the folder. Empty is the default, which
+ * would fall back to the standard name and keep matching; store "none" so
+ * the folder really becomes music (and auto-detection does not set it). */
+static void drop_mark(const char *key, const char *rel)
+{
+	bool books = !strcmp(key, "lib.audiobooks_dir");
+	const char *cur = set_get(key);
+
+	if (!strcasecmp(rel, cur))
+		sysc_set(key, std_folder(rel, books) ? "none" : "");
+	else if (!cur[0] && std_folder(rel, books))
+		sysc_set(key, "none");
+}
+
+static void mark_picked(int idx, void *ctx)
+{
+	struct mark_ctx *k = ctx;
+	static const char *const keys[] = { NULL, "lib.audiobooks_dir", "lib.podcasts_dir" };
+	static const char *const other[] = { NULL, "lib.podcasts_dir", "lib.audiobooks_dir" };
+
+	if (idx == 0) {
+		drop_mark("lib.audiobooks_dir", k->rel);
+		drop_mark("lib.podcasts_dir", k->rel);
+		ui_toast("Mark cleared");
+	} else {
+		sysc_set(keys[idx], k->rel);
+		drop_mark(other[idx], k->rel);
+		ui_toast(idx == 1 ? "Marked as audiobooks" : "Marked as podcasts");
+	}
+	free(k);
+}
+
+static void mark_ask(const char *abs)
+{
+	static const char *const opts[] = { "Nothing (music)", "Audiobooks", "Podcasts" };
+	struct mark_ctx *k = calloc(1, sizeof(*k));
+
+	rel_of_root(abs, k->rel, sizeof(k->rel));
+	ui_pick("Mark folder as", opts, 3, mark_state(abs), mark_picked, k);
+}
+
 static void run_pending(struct folders *f)
 {
 	char **uris;
@@ -348,7 +434,7 @@ struct menu_ctx {
 	bool dir;
 };
 
-enum { M_PLAY, M_SHUFFLE, M_QUEUE, M_CREATE, M_APPEND, M_APPEND_LOADED, M_RESCAN, M_INFO, M_GOTO_PLAYING };
+enum { M_PLAY, M_SHUFFLE, M_QUEUE, M_CREATE, M_APPEND, M_APPEND_LOADED, M_RESCAN, M_MARK, M_INFO, M_GOTO_PLAYING };
 
 static int menu_map[12];
 
@@ -410,6 +496,9 @@ static void menu_picked(int idx, void *ctx)
 		mpdc_update(m->path);
 		ui_toast("Scanning…");
 		break;
+	case M_MARK:
+		mark_ask(m->path);
+		break;
 	case M_INFO:
 		ui_info("Path", m->path);
 		break;
@@ -429,7 +518,7 @@ static void open_menu(struct folders *f, const char *path, bool dir, int idx)
 {
 	struct menu_ctx *m = calloc(1, sizeof(*m));
 	const char *items[12], *loaded = app_loaded_playlist();
-	char append_loaded[300];
+	char append_loaded[300], mark[48];
 	int n = 0;
 
 	m->f = f;
@@ -449,6 +538,12 @@ static void open_menu(struct folders *f, const char *path, bool dir, int idx)
 			ADD(M_APPEND_LOADED, append_loaded);
 		}
 		ADD(M_RESCAN, "Rescan folder");
+		/* The card root itself cannot be marked (it has no relative path). */
+		if (strcmp(path, root())) {
+			snprintf(mark, sizeof(mark), mark_state(path) == 1 ? "Marked as Audiobooks…" :
+								  mark_state(path) == 2 ? "Marked as Podcasts…" : "Mark as…");
+			ADD(M_MARK, mark);
+		}
 	}
 	if (idx < 0 && f->playing[0])
 		ADD(M_GOTO_PLAYING, "Go to playing track");

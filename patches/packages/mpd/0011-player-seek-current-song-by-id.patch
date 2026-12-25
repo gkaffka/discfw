@@ -1,0 +1,109 @@
+From: discfw
+Subject: [PATCH] command: seek the current song by id, only while it plays
+
+The new command "seekcurid <songid> <time>" seeks within the song
+that MPD is playing, only if that song is still the current one.
+Otherwise it does nothing and succeeds.
+
+A client that reads "status" and then sends "seekid" has a race
+window: a "stop" or a "next" from another client that arrives in
+between loses, because "seekid" starts playback when MPD is stopped
+and changes to the song otherwise (playlist::SeekSongOrder()).
+discfw restores the position of an audiobook when it starts; a quick
+stop or skip in that millisecond started playback again or jumped
+back to the book.
+
+The check and the seek run in the main thread of MPD, so no command
+of another client can come between them.
+
+--- a/src/command/AllCommands.cxx
++++ b/src/command/AllCommands.cxx
+@@ -181,6 +181,7 @@
+ 	{ "searchplaylist", PERMISSION_READ, 2, 4, handle_searchplaylist },
+ 	{ "seek", PERMISSION_PLAYER, 2, 2, handle_seek },
+ 	{ "seekcur", PERMISSION_PLAYER, 1, 1, handle_seekcur },
++	{ "seekcurid", PERMISSION_PLAYER, 2, 2, handle_seekcurid },
+ 	{ "seekid", PERMISSION_PLAYER, 2, 2, handle_seekid },
+ 	{ "sendmessage", PERMISSION_CONTROL, 2, 2, handle_send_message },
+ 	{ "setvol", PERMISSION_PLAYER, 1, 1, handle_setvol },
+--- a/src/command/PlayerCommands.cxx
++++ b/src/command/PlayerCommands.cxx
+@@ -308,6 +308,16 @@
+ }
+ 
+ CommandResult
++handle_seekcurid(Client &client, Request args, [[maybe_unused]] Response &r)
++{
++	unsigned id = args.ParseUnsigned(0);
++	SongTime seek_time = args.ParseSongTime(1);
++
++	client.GetPartition().SeekCurrentId(id, seek_time);
++	return CommandResult::OK;
++}
++
++CommandResult
+ handle_crossfade(Client &client, Request args, [[maybe_unused]] Response &r)
+ {
+ 	FloatDuration duration{args.ParseUnsigned(0)};
+--- a/src/command/PlayerCommands.hxx
++++ b/src/command/PlayerCommands.hxx
+@@ -59,6 +59,9 @@
+ handle_seekcur(Client &client, Request request, Response &response);
+ 
+ CommandResult
++handle_seekcurid(Client &client, Request request, Response &response);
++
++CommandResult
+ handle_crossfade(Client &client, Request request, Response &response);
+ 
+ CommandResult
+--- a/src/Partition.hxx
++++ b/src/Partition.hxx
+@@ -184,6 +184,10 @@
+ 		playlist.SeekCurrent(pc, seek_time, relative);
+ 	}
+ 
++	void SeekCurrentId(unsigned song_id, SongTime seek_time) {
++		playlist.SeekCurrentId(pc, song_id, seek_time);
++	}
++
+ 	void SetRepeat(bool new_value) noexcept {
+ 		playlist.SetRepeat(pc, new_value);
+ 	}
+--- a/src/queue/Playlist.hxx
++++ b/src/queue/Playlist.hxx
+@@ -344,6 +344,15 @@
+ 	void SeekCurrent(PlayerControl &pc,
+ 			 SignedSongTime seek_time, bool relative);
+ 
++	/**
++	 * Seek within the given song, only while it is the current song
++	 * and MPD is playing it.  Does nothing otherwise.
++	 *
++	 * Throws on error.
++	 */
++	void SeekCurrentId(PlayerControl &pc,
++			   unsigned song_id, SongTime seek_time);
++
+ 	bool GetRepeat() const noexcept {
+ 		return queue.repeat;
+ 	}
+--- a/src/queue/PlaylistControl.cxx
++++ b/src/queue/PlaylistControl.cxx
+@@ -274,3 +274,16 @@
+ 
+ 	SeekSongOrder(pc, current, SongTime(seek_time));
+ }
++
++void
++playlist::SeekCurrentId(PlayerControl &pc, unsigned song_id,
++			SongTime seek_time)
++{
++	/* The check and the seek run in the main thread: no command of
++	   another client can come between them. */
++	if (!playing || current < 0 ||
++	    queue.PositionToId(queue.OrderToPosition(current)) != (int)song_id)
++		return;
++
++	SeekSongOrder(pc, current, seek_time);
++}

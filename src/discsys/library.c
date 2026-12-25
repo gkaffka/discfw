@@ -108,11 +108,14 @@ static void check(const char *reason)
 
 	if (!mounted || !mpd_seen)
 		return;
+	/* Positions belong to one card: clear them even when scanning is
+	 * manual, or card A's positions would apply to card B's files. */
+	card_id(cid, sizeof(cid));
+	h = cid[0] ? (int)cid_hash(cid) : 0;
+	positions_on_card(h);
 	usb = used_over_usb();
 	if (!usb && !strcmp(policy, "manual"))
 		return;
-	card_id(cid, sizeof(cid));
-	h = cid[0] ? (int)cid_hash(cid) : 0;
 	if (!usb && !strcmp(policy, "card") && h && state_get_int("card.cid", -1) == h && !library_empty())
 		return;
 	if (library_update(usb ? "after USB storage" : reason))

@@ -1,0 +1,41 @@
+#!/bin/sh
+# Timing stress runs for the playback event code (see test/stress.py).
+# Usage: scripts/host-stress [--container] [--iterations N] [--seed S] [SCENARIO...]
+set -u
+TOP=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
+CONTAINER=
+ARGS=
+while [ $# -gt 0 ]; do
+	case $1 in
+	--container) CONTAINER=1 ;;
+	--) shift; break ;;
+	*) ARGS="$ARGS $1" ;;
+	esac
+	shift
+done
+if [ -n "$CONTAINER" ]; then
+	if [ -n "${DISC_ENGINE:-}" ]; then
+		ENGINE=$DISC_ENGINE
+	elif command -v podman > /dev/null; then
+		ENGINE=podman
+	else
+		ENGINE=docker
+	fi
+	IMAGE=${HOSTTEST_IMAGE:-discfw-hosttest}
+	if [ -z "${HOSTTEST_IMAGE:-}" ]; then
+		"$ENGINE" build -q -t "$IMAGE" -f "$TOP/docker/hosttest.Dockerfile" "$TOP/patches/packages/mpd" > /dev/null || exit 1
+	fi
+	USERNS="--user $(id -u):$(id -g) -v /etc/passwd:/etc/passwd:ro -v /etc/group:/etc/group:ro"
+	[ "$("$ENGINE" info -f '{{.Host.Security.Rootless}}' 2> /dev/null)" = true ] && USERNS=--userns=keep-id
+	# shellcheck disable=SC2086
+	set -- $ARGS
+	exec "$ENGINE" run --rm --init $USERNS --security-opt label=disable -v "$TOP:$TOP" -w "$TOP" -e HOME=/tmp \
+		-e HOST_TEST_NOBUILD -e HOST_TEST_JOBS "$IMAGE" scripts/host-stress "$@"
+fi
+if [ -z "${HOST_TEST_NOBUILD:-}" ]; then
+	"$TOP/scripts/host-build" all > /dev/null || exit 1
+fi
+cd "$TOP/test" || exit 1
+# shellcheck disable=SC2086
+set -- $ARGS
+exec python3 stress.py "$@"

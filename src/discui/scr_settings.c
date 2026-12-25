@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/sysinfo.h>
@@ -152,6 +153,11 @@ static const char *str_value(const struct set_def *d)
 	const char *v = set_get(d->key);
 
 	return strcmp(d->key, "net.airplay_name") && strcmp(d->key, "net.rtp_name") ? v : receiver_name(v);
+}
+
+static bool content_dir_key(const char *key)
+{
+	return !strcmp(key, "lib.audiobooks_dir") || !strcmp(key, "lib.podcasts_dir");
 }
 
 static void value_text(const struct set_def *d, char *out, size_t len)
@@ -652,7 +658,15 @@ static void row(void *ctx, int idx, struct vrow *r)
 		snprintf(r->text, sizeof(r->text), "%s", set_defs[s->def].label);
 		if (!strcmp(set_defs[s->def].key, "time.zone"))
 			snprintf(r->sub, sizeof(r->sub), "%s", set_get("time.zone"));
-		else
+		else if (content_dir_key(set_defs[s->def].key)) {
+			const char *v = set_get(set_defs[s->def].key);
+			if (!v[0])
+				/* empty means the standard names */
+				snprintf(r->sub, sizeof(r->sub), "%s",
+					 !strcmp(set_defs[s->def].key, "lib.audiobooks_dir") ? "Audiobooks" : "Podcasts");
+			else
+				snprintf(r->sub, sizeof(r->sub), "%s", strcasecmp(v, "none") ? v : "None");
+		} else
 			value_text(&set_defs[s->def], r->sub, sizeof(r->sub));
 		if (!strcmp(set_defs[s->def].key, "ui.accent")) {
 			r->swatch = true;
@@ -734,6 +748,20 @@ static void zone_picked(int idx, void *ctx)
 	sysc_set("time.zone", zones[idx]);
 }
 
+static void content_dir_menu(int idx, void *ctx)
+{
+	static char arg[512];
+
+	if (idx == 0) {
+		/* scr_folders reads "path\0select", so terminate twice */
+		snprintf(arg, sizeof(arg), "%s", disc_music_root());
+		arg[strlen(arg) + 1] = 0;
+		nav_push(&scr_folders, arg);
+	} else if (idx == 1) {
+		sysc_set(ctx, "none");
+	}
+}
+
 static void edit_setting(const struct set_def *d)
 {
 	char **labels;
@@ -747,6 +775,12 @@ static void edit_setting(const struct set_def *d)
 			if (!strcmp(zones[i], set_get("time.zone")))
 				cur = i;
 		ui_pick("Timezone", (const char *const *)zones, n_zones, cur, zone_picked, NULL);
+		return;
+	}
+	if (content_dir_key(d->key)) {
+		static const char *const items[] = { "Choose in Folders…", "Clear" };
+
+		ui_menu(d->label, items, 2, content_dir_menu, (void *)d->key);
 		return;
 	}
 	switch (d->type) {
