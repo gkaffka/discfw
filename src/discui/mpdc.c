@@ -5,6 +5,7 @@
 #include <disc/m3u.h>
 #include <disc/mpddb.h>
 #include <disc/paths.h>
+#include <disc/settings.h>
 #include <disc/strpool.h>
 #include <disc/text.h>
 #include <poll.h>
@@ -750,8 +751,36 @@ int mpdc_append_uris(char *const *uris, int n)
 
 static bool playlist_write(const char *name, char *const *uris, int n, bool append)
 {
-	bool ok = m3u_write(disc_data_path("mpd/playlists"), name, uris, n, append ? M3U_APPEND : M3U_REPLACE);
+	char **norm = NULL;
+	bool ok;
 
+	if (n > 0) {
+		norm = calloc((size_t)n, sizeof(char *));
+		if (!norm)
+			return false;
+		for (int i = 0; i < n; i++) {
+			if (uris[i][0] == '#') {
+				char buf[2048];
+				int r = snprintf(buf, sizeof(buf), "%s/%s", disc_music_root(), uris[i]);
+				if (r < 0 || (size_t)r >= sizeof(buf) || buf[0] != '/' || !(norm[i] = strdup(buf))) {
+					for (int j = 0; j < i; j++)
+						if (norm[j] != uris[j])
+							free(norm[j]);
+					free(norm);
+					return false;
+				}
+			} else {
+				norm[i] = uris[i];
+			}
+		}
+	}
+	ok = m3u_write(disc_data_path("mpd/playlists"), name, norm ? norm : uris, n, append ? M3U_APPEND : M3U_REPLACE);
+	if (norm) {
+		for (int i = 0; i < n; i++)
+			if (norm[i] != uris[i])
+				free(norm[i]);
+		free(norm);
+	}
 	if (ok)
 		app_notify(EV_PLAYLISTS);
 	return ok;
@@ -931,7 +960,7 @@ static int pl_rank(const char *name, char **order, int n)
 	for (int i = 0; i < n; i++)
 		if (!strcmp(order[i], name))
 			return i;
-	return n;
+	return !strcmp(name, FAV_PLAYLIST) ? -1 : n;
 }
 
 static char **pl_order;
@@ -944,8 +973,6 @@ static int cmp_pl(const void *a, const void *b)
 
 	if (rx != ry)
 		return rx < ry ? -1 : 1;
-	if (!strcmp(x, FAV_PLAYLIST) != !strcmp(y, FAV_PLAYLIST))
-		return !strcmp(x, FAV_PLAYLIST) ? -1 : 1;
 	return nat_cmp(x, y);
 }
 
@@ -1013,8 +1040,15 @@ int mpdc_playlist_songs(const char *name, struct items *out)
 	return list_all(name, out);
 }
 
+int mpdc_stored_append(const char *name, char *const *uris, int n)
+{
+	return playlist_write(name, uris, n, true) ? n : -1;
+}
+
 int mpdc_playlist_append(const char *name, char *const *uris, int n)
 {
+	if (!strcmp(name, FAV_PLAYLIST))
+		return favs_add(uris, n);
 	if (!playlist_write(name, uris, n, true))
 		return -1;
 	if (!strcmp(name, app_loaded_playlist()))
@@ -1040,9 +1074,14 @@ bool mpdc_playlist_delete(const char *name)
 	return mpdc() && mpd_run_rm(cmd, name) ? true : mpdc_check("rm");
 }
 
+bool mpdc_stored_remove(const char *name, int pos)
+{
+	return mpdc() && mpd_run_playlist_delete(cmd, name, pos) ? true : mpdc_check("playlistdelete");
+}
+
 bool mpdc_playlist_remove(const char *name, int pos)
 {
-	bool r = mpdc() && mpd_run_playlist_delete(cmd, name, pos) ? true : mpdc_check("playlistdelete");
+	bool r = mpdc_stored_remove(name, pos);
 	if (r && !strcmp(name, app_loaded_playlist()))
 		mpdc_queue_delete(pos);
 	return r;
@@ -1073,11 +1112,21 @@ bool mpdc_playlist_play(const char *name, int pos)
 		return mpdc_check("load");
 	snprintf(buf, sizeof(buf), "playlist:%s", name);
 	mpdc_set_origin(buf);
-	snprintf(key, sizeof(key), "pl.mode.%s", name);
-	mode = state_get(key);
-	if (mode && *mode)
-		mpdc_set_order(mode);
-	mpd_run_play_pos(c, pos < 0 ? 0 : pos);
+	if (pos < 0) {
+		mpdc_set_order("random");
+		c = mpdc();
+		if (!c)
+			return false;
+		mpd_run_play(c);
+	} else {
+		snprintf(key, sizeof(key), "pl.mode.%s", name);
+		mode = state_get(key);
+		mpdc_set_order(mode && *mode ? mode : set_get("play.order"));
+		c = mpdc();
+		if (!c)
+			return false;
+		mpd_run_play_pos(c, pos);
+	}
 	return mpdc_check("play");
 }
 

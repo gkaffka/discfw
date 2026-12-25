@@ -780,13 +780,10 @@ static void menu_picked(int idx, void *ctx)
 			ui_toast("No music here");
 			return;
 		}
-		if (mpdc_playlist_play(FAV_PLAYLIST, 0)) {
-			if (menu.map[idx] == A_SHUFFLE)
-				mpdc_set_order("random");
+		if (mpdc_playlist_play(FAV_PLAYLIST, menu.map[idx] == A_SHUFFLE ? -1 : 0))
 			nav_push(&scr_np, NULL);
-		} else {
+		else
 			ui_toast("Could not start playback");
-		}
 		return;
 	}
 	if (menu.src == V_SONGS && menu.map[idx] == A_SHUFFLE) {
@@ -812,7 +809,7 @@ static void menu_picked(int idx, void *ctx)
 		ui_toast(msg);
 		break;
 	case A_PLAYLIST:
-		playlist_add_uris(uris, n, menu.label);
+		playlist_add_uris(uris, n, menu.src == V_FAVORITES ? "" : menu.label, menu.src == V_FAVORITES ? FAV_PLAYLIST : NULL);
 		break;
 	case A_FOLDER:
 		if (n)

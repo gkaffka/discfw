@@ -127,6 +127,7 @@ void state_set_int(const char *k, int v);
 void favs_invalidate(void);
 bool favs_has(const char *uri);
 int favs_toggle(const char *uri);
+int favs_add(char *const *uris, int n);
 int favs_count(void);
 char *const *favs_uris(void);
 
@@ -170,7 +171,7 @@ const char *eq_active_summary(char *buf, size_t len);
 
 void folders_open_at(const char *path, const char *select_name);
 void folders_open_uri(const char *uri);
-void playlist_add_uris(char *const *uris, int n, const char *suggest);
+void playlist_add_uris(char *const *uris, int n, const char *suggest, const char *exclude);
 void settings_open_page(const char *page);
 const char *settings_page_id(void);
 const char *profile_label(const char *profile);

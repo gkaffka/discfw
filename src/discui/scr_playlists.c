@@ -143,10 +143,8 @@ static void item_picked(int choice, void *ctx)
 			nav_push(&scr_np, NULL);
 		break;
 	case 1:
-		if (mpdc_playlist_play(p->names[p->target], 0)) {
-			mpdc_set_order("random");
+		if (mpdc_playlist_play(p->names[p->target], -1))
 			nav_push(&scr_np, NULL);
-		}
 		break;
 	case 2:
 		ui_text_input("Rename", p->names[p->target], false, renamed, p);
@@ -538,28 +536,62 @@ static void add_picked(int idx, void *ctx)
 		add_named(a->names[idx - 1], a);
 }
 
-void playlist_add_uris(char *const *uris, int n, const char *suggest)
+void playlist_add_uris(char *const *uris, int n, const char *suggest, const char *exclude)
 {
 	struct add_ctx *a;
 	const char **items;
+	char **raw = NULL;
+	int n_raw;
 
+	if (n <= 0) {
+		ui_toast("Nothing to add (not in library)");
+		return;
+	}
 	if (pending_add)
 		add_free(pending_add);
 	a = calloc(1, sizeof(*a));
-	a->uris = calloc(n + 1, sizeof(char *));
-	for (int i = 0; i < n; i++)
-		if (strncmp(uris[i], "file://", 7) && uris[i][0] != '/')
-			a->uris[a->n++] = strdup(uris[i]);
+	if (!a)
+		return;
+	a->uris = calloc((size_t)n + 1, sizeof(char *));
+	if (!a->uris) {
+		add_free(a);
+		return;
+	}
+	for (int i = 0; i < n; i++) {
+		if (strncmp(uris[i], "file://", 7) && uris[i][0] != '/') {
+			char *dup = strdup(uris[i]);
+			if (dup)
+				a->uris[a->n++] = dup;
+		} else if (uris[i][0] == '/') {
+			char *rel = mpdc_uri_for_path(uris[i]);
+			if (rel && rel[0])
+				a->uris[a->n++] = rel;
+			else
+				free(rel);
+		}
+	}
 	if (!a->n) {
 		ui_toast("Nothing to add (not in library)");
 		add_free(a);
 		return;
 	}
 	snprintf(a->suggest, sizeof(a->suggest), "%s", suggest ? suggest : "");
-	a->n_names = mpdc_playlists(&a->names);
-	if (a->n_names < 0)
-		a->n_names = 0;
-	items = calloc(a->n_names + 1, sizeof(char *));
+	n_raw = mpdc_playlists(&raw);
+	if (n_raw > 0) {
+		a->names = calloc((size_t)n_raw, sizeof(char *));
+		for (int i = 0; i < n_raw; i++) {
+			if (!a->names || (exclude && !strcmp(raw[i], exclude)))
+				free(raw[i]);
+			else
+				a->names[a->n_names++] = raw[i];
+		}
+		free(raw);
+	}
+	items = calloc((size_t)a->n_names + 1, sizeof(char *));
+	if (!items) {
+		add_free(a);
+		return;
+	}
 	items[0] = LV_SYMBOL_PLUS " New playlist…";
 	for (int i = 0; i < a->n_names; i++)
 		items[i + 1] = a->names[i];

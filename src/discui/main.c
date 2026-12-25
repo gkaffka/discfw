@@ -215,14 +215,6 @@ void fonts_init(void)
 	app.font.big = ttf(48, &lv_font_montserrat_40);
 	app.font.icon = &lv_font_montserrat_28;
 	app.font.icon_big = &lv_font_montserrat_40;
-	if (main_font.data) {
-		lv_font_t *f = lv_tiny_ttf_create_data(main_font.data, main_font.size, 26);
-		if (f)
-			f->fallback = &lv_font_montserrat_28;
-		app.font.sym = f ? f : &lv_font_montserrat_28;
-	} else {
-		app.font.sym = &lv_font_montserrat_28;
-	}
 }
 
 lv_color_t accent_color(int idx)
