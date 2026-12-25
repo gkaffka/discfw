@@ -52,7 +52,7 @@ static void row(void *ctx, int idx, struct vrow *r)
 
 	r->icon = LV_SYMBOL_FILE;
 	r->icon_tint = true;
-	r->icon_color = lv_color_hex(ICON_PLAYLIST);
+	r->icon_color = !strcmp(p->names[idx], FAV_PLAYLIST) ? app.accent : lv_color_hex(ICON_PLAYLIST);
 	snprintf(r->text, sizeof(r->text), "%s", p->names[idx]);
 	r->active = !strcmp(p->names[idx], app_loaded_playlist());
 	mode_key(key, sizeof(key), p->names[idx]);
@@ -254,6 +254,7 @@ struct pl {
 	struct pager z;
 	struct groups g;
 	int target;
+	int menu_map[6];
 	char **labels, **presets;
 	int n_presets;
 };
@@ -318,6 +319,8 @@ static void pl_click(void *ctx, int row)
 		pl_play(p, idx);
 }
 
+enum { PL_PLAY, PL_UP, PL_DOWN, PL_REMOVE, PL_FAV, PL_FOLDER };
+
 static void pl_picked(int choice, void *ctx)
 {
 	struct pl *p = ctx;
@@ -328,22 +331,25 @@ static void pl_picked(int choice, void *ctx)
 
 	if (!it)
 		return;
-	switch (choice) {
-	case 0:
+	switch (p->menu_map[choice]) {
+	case PL_PLAY:
 		pl_play(p, i);
 		break;
-	case 1:
+	case PL_UP:
 		if (i > 0)
 			mpdc_playlist_move(p->name, i, i - 1);
 		break;
-	case 2:
+	case PL_DOWN:
 		if (i + 1 < p->z.n)
 			mpdc_playlist_move(p->name, i, i + 1);
 		break;
-	case 3:
+	case PL_REMOVE:
 		mpdc_playlist_remove(p->name, i);
 		break;
-	case 4:
+	case PL_FAV:
+		favs_toggle(it->uri);
+		break;
+	case PL_FOLDER:
 		path = mpdc_path_for_uri(it->uri);
 		if (path && (slash = strrchr(path, '/'))) {
 			*slash = 0;
@@ -356,15 +362,25 @@ static void pl_picked(int choice, void *ctx)
 
 static void pl_hold(void *ctx, int row)
 {
-	static const char *const items[] = { "Play from here", "Move up", "Move down", "Remove", "Go to folder" };
 	struct pl *p = ctx;
 	const struct item *it = pager_at(&p->z, p->g.map[row]);
+	const char *items[6];
+	int n = 0;
 	char buf[256];
 
 	if (!it)
 		return;
+#define ADD(id, text) (p->menu_map[n] = (id), items[n++] = (text))
+	ADD(PL_PLAY, "Play from here");
+	ADD(PL_UP, "Move up");
+	ADD(PL_DOWN, "Move down");
+	ADD(PL_REMOVE, "Remove");
+	if (strcmp(p->name, FAV_PLAYLIST))
+		ADD(PL_FAV, favs_has(it->uri) ? "Remove from favorites" : "Add to favorites");
+	ADD(PL_FOLDER, "Go to folder");
+#undef ADD
 	p->target = p->g.map[row];
-	ui_menu(song_label(it, buf, sizeof(buf)), items, 5, pl_picked, p);
+	ui_menu(song_label(it, buf, sizeof(buf)), items, n, pl_picked, p);
 }
 
 static const struct vlist_ops pl_ops = { .count = pl_count, .row = pl_row, .click = pl_click, .hold = pl_hold };
@@ -458,7 +474,7 @@ static lv_obj_t *pl_create(void *arg)
 	p->list = vlist_create(p->scr, &pl_ops, p);
 	lv_obj_set_size(p->list, SCR_W, SCR_H - CONTENT_Y);
 	lv_obj_set_pos(p->list, 0, CONTENT_Y);
-	vlist_set_empty(p->list, "Empty playlist");
+	vlist_set_empty(p->list, !strcmp(p->name, FAV_PLAYLIST) ? "No favorites yet" : "Empty playlist");
 	pl_reload(p);
 	if (!strcmp(p->name, app_loaded_playlist()) && app.mpd.song_pos >= 0 && app.mpd.song_pos < p->z.n)
 		vlist_scroll_to(p->list, groups_row_of(&p->g, app.mpd.song_pos), true);

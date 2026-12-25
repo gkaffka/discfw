@@ -944,6 +944,8 @@ static int cmp_pl(const void *a, const void *b)
 
 	if (rx != ry)
 		return rx < ry ? -1 : 1;
+	if (!strcmp(x, FAV_PLAYLIST) != !strcmp(y, FAV_PLAYLIST))
+		return !strcmp(x, FAV_PLAYLIST) ? -1 : 1;
 	return nat_cmp(x, y);
 }
 
@@ -1077,6 +1079,26 @@ bool mpdc_playlist_play(const char *name, int pos)
 		mpdc_set_order(mode);
 	mpd_run_play_pos(c, pos < 0 ? 0 : pos);
 	return mpdc_check("play");
+}
+
+int mpdc_playlist_enqueue(const char *name)
+{
+	struct mpd_connection *c = mpdc();
+	int before, after;
+	bool ok;
+
+	if (!c || (before = mpdc_queue_len()) < 0)
+		return -1;
+	c = mpdc();
+	if (!c)
+		return -1;
+	mpd_connection_set_timeout(c, LOAD_TIMEOUT_MS);
+	ok = mpd_run_load(c, name);
+	mpd_connection_set_timeout(c, TIMEOUT_MS);
+	if (!ok && !mpdc_check("load"))
+		return -1;
+	after = mpdc_queue_len();
+	return after < before ? 0 : after - before;
 }
 
 bool mpdc_playlist_save_queue(const char *name)

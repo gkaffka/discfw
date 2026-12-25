@@ -17,7 +17,7 @@ FIRST_LIGHT = [f"Alpha Band/First Light/{f}" for f in
 DIR_MENU = ["Play", "Shuffle", "Add to queue", "Create playlist", "Add to playlist…", "Rescan folder", "Mark as…", "Path"]
 # The SD card root has no relative path, so it offers no mark action.
 ROOT_MENU = [m for m in DIR_MENU if m != "Mark as…"]
-FILE_MENU = ["Play from here", "Add to queue", "Path"]
+FILE_MENU = ["Play from here", "Add to queue", "Add to favorites", "Path"]
 ONCE = pytest.mark.stack(settings={"play.order": "once"})
 
 

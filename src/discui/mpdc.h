@@ -75,6 +75,7 @@ bool mpdc_playlist_delete(const char *name);
 bool mpdc_playlist_remove(const char *name, int pos);
 bool mpdc_playlist_move(const char *name, int from, int to);
 bool mpdc_playlist_play(const char *name, int pos);
+int mpdc_playlist_enqueue(const char *name);
 bool mpdc_playlist_save_queue(const char *name);
 void mpdc_playlist_name_for(char *out, size_t len, const char *rel_path);
 void mpdc_playlist_order_set(char **names, int n);

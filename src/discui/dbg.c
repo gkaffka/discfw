@@ -190,6 +190,8 @@ static void reply_state(struct lconn *c)
 	kv_int(&b, "qlen", app.mpd.queue_len);
 	kv_str(&b, "uri", app.mpd.cur.uri);
 	kv_str(&b, "title", app.mpd.cur.title);
+	kv_int(&b, "fav", favs_has(app.mpd.cur.uri));
+	kv_int(&b, "favn", favs_count());
 	kv_int(&b, "elapsed", mpd_elapsed_now());
 	kv_int(&b, "vol", app.sys.volume);
 	kv_int(&b, "out", app.sys.out);

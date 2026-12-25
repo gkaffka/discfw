@@ -123,6 +123,13 @@ int state_get_int(const char *k, int def);
 void state_set(const char *k, const char *v);
 void state_set_int(const char *k, int v);
 
+#define FAV_PLAYLIST "Favorites"
+void favs_invalidate(void);
+bool favs_has(const char *uri);
+int favs_toggle(const char *uri);
+int favs_count(void);
+char *const *favs_uris(void);
+
 void cover_init(void);
 void through_init(void);
 void plimport_init(void);

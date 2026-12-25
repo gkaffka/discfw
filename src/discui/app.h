@@ -98,7 +98,7 @@ struct batstate {
 };
 
 struct fonts {
-	const lv_font_t *s, *m, *l, *title, *clock, *big, *icon, *icon_big;
+	const lv_font_t *s, *m, *l, *title, *clock, *big, *icon, *icon_big, *sym;
 };
 
 struct app {

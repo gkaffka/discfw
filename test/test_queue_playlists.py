@@ -13,10 +13,10 @@ FIRST_LIGHT = [f"Alpha Band/First Light/0{i}.flac" for i in ("1 Dawn", "2 Mornin
 TWIN_PEAKS = [f"Beta Duo/Twin Peaks/0{i}.ogg" for i in ("1 Left", "2 Right", "3 Center")]
 LONG = "Long/Long Song.flac"
 QUEUE_MENU = ["Go to current", "Save as playlist…", "Shuffle queue", "Clear queue", "Sort…", "Group by…"]
-TRACK_MENU = ["Play", "Play next", "Move up", "Move down", "Remove", "Go to folder", "File"]
+TRACK_MENU = ["Play", "Play next", "Move up", "Move down", "Remove", "Add to favorites", "Go to folder", "File"]
 SORTS = ["Default", "Artist", "Newest first", "Folder", "Title", "Title, descending"]
 PLAYLIST_MENU = ["Play", "Shuffle", "Rename", "Play order", "Move up", "Move down", "Delete"]
-ROW_MENU = ["Play from here", "Move up", "Move down", "Remove", "Go to folder"]
+ROW_MENU = ["Play from here", "Move up", "Move down", "Remove", "Add to favorites", "Go to folder"]
 ALPHA = [FIRST_LIGHT[0], TWIN_PEAKS[0], FIRST_LIGHT[1]]
 
 
