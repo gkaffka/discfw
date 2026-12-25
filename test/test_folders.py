@@ -1,5 +1,6 @@
 import os
 import shutil
+import time
 
 import pytest
 
@@ -294,6 +295,24 @@ def test_standard_folder_mark_clears_to_none(stack, ui, dsys):
     assert ui.wait_toast(n)["toast"] == "Marked as podcasts"
     until(lambda: dsys.get("lib.podcasts_dir") == "Audiobooks", "podcasts set", timeout=10)
     until(lambda: dsys.get("lib.audiobooks_dir") == "none", "audiobooks suppressed", timeout=10)
+
+
+@pytest.mark.parametrize("choice,podcasts", [("Nothing (music)", ""), ("Podcasts", "Audiobooks/Fiction")])
+@pytest.mark.stack(copy_music=True, files={"music/Audiobooks/Fiction/Book/01.flac": ""})
+def test_subfolder_of_standard_folder_keeps_it_marked(stack, ui, dsys, choice, podcasts):
+    assert dsys.get("lib.audiobooks_dir") == ""
+    ui.folder(f"{stack.music}/Audiobooks")
+    ui.holdt("Fiction")
+    assert "Mark as…" in texts(ui)
+    pick(ui, "Mark as…")
+    n = ui.state()["toastn"]
+    pick(ui, choice)
+    ui.wait_toast(n)
+    if podcasts:
+        until(lambda: dsys.get("lib.podcasts_dir") == podcasts, "podcasts set", timeout=10)
+    else:
+        time.sleep(0.5)
+    assert dsys.get("lib.audiobooks_dir") == ""
 
 
 @ONCE

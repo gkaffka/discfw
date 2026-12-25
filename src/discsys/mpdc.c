@@ -135,6 +135,13 @@ void mpdc_refresh(bool player)
 	mpd_status_free(s);
 	if (vol >= 0 && vol != sys.volume && sys.outputs_enabled == 1)
 		volume_on_mixer(vol);
+	/* Before the song fetch: its error paths return early, and a lost play
+	 * state change would never come back. */
+	if (prev != sys.play) {
+		output_on_play(prev, err);
+		power_on_play_state();
+		bt_play_state();
+	}
 	if (song_id != last_song) {
 		/* One request for the new song: Bluetooth and positions both
 		 * use it. Same-song events take the URI and duration from
@@ -159,11 +166,6 @@ void mpdc_refresh(bool player)
 			mpd_song_free(song);
 			song = NULL;
 		}
-	}
-	if (prev != sys.play) {
-		output_on_play(prev, err);
-		power_on_play_state();
-		bt_play_state();
 	}
 	if (!player)
 		return;

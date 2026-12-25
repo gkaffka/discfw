@@ -234,7 +234,7 @@ static bool std_folder(const char *rel, bool books)
 	static const char *const book_names[] = { "audiobooks", "audiobook" };
 	static const char *const pod_names[] = { "podcasts", "podcast" };
 	const char *const *names = books ? book_names : pod_names;
-	size_t n = strcspn(rel, "/");
+	size_t n = strlen(rel);
 
 	for (int i = 0; i < 2; i++)
 		if (n == strlen(names[i]) && !strncasecmp(rel, names[i], n))

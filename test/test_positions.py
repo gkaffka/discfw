@@ -198,3 +198,40 @@ def test_power_off_saves_calculated_position(pos_media, artifacts):
         errors = stack.health()
         errors += [e for e in stack.stop() if e not in errors]
         assert not errors, "\n".join(errors)
+
+
+@pytest.mark.parametrize("resume", ["song", "off"])
+def test_power_off_keeps_position_when_not_playing(pos_media, artifacts, resume):
+    music, db = pos_media
+    stack = Stack(music, db, artifacts, discui=False).start()
+    try:
+        stack.expect_exit["discsys"] = True
+        mpd = stack.mpd
+        play(mpd, BOOK)
+        seek(mpd, 12)
+        mpd.wait(lambda s: elapsed(s) >= 11, what="book at ~12s")
+        mpd.cmd("pause 1")
+        mpd.wait(lambda s: s["state"] == "pause", what="paused")
+        until(lambda: saved_pos(stack, BOOK) >= 11, "book position saved", timeout=20)
+
+        # A restart with play.resume song or off (a boot: the flag does not
+        # exist yet) leaves the track paused at 0 or stopped: a power-off now
+        # must not store the 0 and delete the saved position.
+        stack.sys.set("play.resume", resume)
+        flag = os.path.join(stack.run, "discsys.resumed")
+        if os.path.exists(flag):
+            os.unlink(flag)
+        stack.restart_discsys()
+        if resume == "song":
+            mpd.wait(lambda s: s["state"] == "pause" and elapsed(s) < 1, what="track back at 0")
+        else:
+            mpd.wait(lambda s: s["state"] == "stop", what="stopped")
+        stack.expect_exit["discsys"] = True
+        stack.sys.cmd("poweroff")
+        p = stack.procs["discsys"].p
+        until(lambda: p.poll() is not None, "discsys exited", timeout=10)
+        assert saved_pos(stack, BOOK) >= 11
+    finally:
+        errors = stack.health()
+        errors += [e for e in stack.stop() if e not in errors]
+        assert not errors, "\n".join(errors)

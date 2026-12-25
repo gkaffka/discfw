@@ -312,10 +312,12 @@ static char *uri_key(const char *uri)
 
 /* Save the current track's position, calculated from the last reported
  * elapsed time: for paths that cannot wait for the next MPD event (power-off
- * pauses MPD and flushes settings before the pause event arrives). */
+ * pauses MPD and flushes settings before the pause event arrives). Only while
+ * playing: a pause and a stop already save the position, and a track that
+ * never played would store 0 and delete the saved one. */
 void positions_save_now(void)
 {
-	if (cur_uri)
+	if (cur_uri && cur_state == PS_PLAY)
 		positions_save(cur_uri, calculated_pos(), cur_dur_s);
 }
 
