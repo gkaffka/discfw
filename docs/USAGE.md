@@ -5,6 +5,7 @@ This page shows how to use the UI, the buttons, the settings, the network, Bluet
 ## UI
 
 - **Screens:** Home, Folders, Now playing, Queue, Playlists, Library, Settings.
+- **Home layout:** `ui.home_layout` sets the layout of the Home screen: grid (default) or ring.
 - **Back:** swipe right from the left edge. This works on all screens, menus and dialogs, but not on the lock screen. A bulge at the edge shows the progress of the swipe.
 - **Shade:** swipe down from the top edge.
   - The shade shows the current song, the player controls, the volume, the brightness, the Wi-Fi and Bluetooth toggles, Home and Settings.

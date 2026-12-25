@@ -6,6 +6,7 @@
 - S/PDIF volume control; at 100% it remains bit-perfect.
 - Audiobooks and podcasts: the player continues each file from its last position. Put the files in the `Audiobooks` or `Podcasts` folder, or hold a different folder and select "Mark as…". (@nosagadu)
 - Favorites: tap ♡ on Now playing or hold a track in Folders, Library, Queue or playlists to add or remove it from the `Favorites` MPD playlist. Browse it from Library → Favorites or Playlists. If you already have a playlist named `Favorites`, the heart button modifies that playlist. (@gkaffka)
+- Home screen layout: choose between Grid (default) and Ring in Settings → Display → Home layout. (@gkaffka)
 
 ### Fixed
 
