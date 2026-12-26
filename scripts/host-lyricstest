@@ -182,7 +182,7 @@ printf '%s\n' ui.cover_mode=static > "$W/data/settings"
 [ -n "${DISCUI_FONT:-}" ] || for f in /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf /usr/share/fonts/truetype/DejaVuSans.ttf /usr/share/fonts/dejavu/DejaVuSans.ttf /usr/share/fonts/TTF/DejaVuSans.ttf; do
 	[ -f "$f" ] && export DISCUI_FONT=$f && break
 done
-CJK=${DISCUI_CJK_FONT:-$TOP/output/target/usr/share/fonts/droid/DroidSansFallbackFull.ttf}
+CJK=${DISCUI_CJK_FONT:-$TOP/output/target/usr/share/fonts/droid/DroidSansFallback.ttf}
 [ -f "$CJK" ] || CJK=$(fc-list ':lang=zh' file 2>/dev/null | grep -i droidsansfallback | head -1 | cut -d: -f1)
 export DISCUI_CJK_FONT=${CJK:-}
 DISC_RUN_DIR=$R DISC_DATA_DIR=$W/data DISC_MUSIC_ROOT=$M DISCUI_ROTATE=0 ASAN_OPTIONS=detect_leaks=0 \

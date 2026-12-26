@@ -1,5 +1,5 @@
 config BR2_PACKAGE_FONT_DROID_FALLBACK
 	bool "font-droid-fallback"
 	help
-	  Droid Sans Fallback Full (Android 6): CJK and Hangul glyphs,
+	  Droid Sans Fallback (Android 6): CJK and Hangul glyphs,
 	  used by discui behind DejaVu Sans.

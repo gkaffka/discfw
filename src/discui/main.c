@@ -17,7 +17,7 @@
 #include <unistd.h>
 
 #define FONT_PATH "/usr/share/fonts/dejavu/DejaVuSans.ttf"
-#define CJK_FONT_PATH "/usr/share/fonts/droid/DroidSansFallbackFull.ttf"
+#define CJK_FONT_PATH "/usr/share/fonts/droid/DroidSansFallback.ttf"
 #define MAX_WATCH 32
 #define DARK_TICK_MS 2000
 

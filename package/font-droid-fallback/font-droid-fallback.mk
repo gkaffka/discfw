@@ -11,8 +11,9 @@ FONT_DROID_FALLBACK_STRIP_COMPONENTS = 0
 FONT_DROID_FALLBACK_LICENSE = Apache-2.0
 FONT_DROID_FALLBACK_LICENSE_FILES = NOTICE
 
+# Not DroidSansFallbackFull.ttf: it has more rare Han characters, but almost no Hangul syllables.
 define FONT_DROID_FALLBACK_INSTALL_TARGET_CMDS
-	$(INSTALL) -D -m 0644 $(@D)/DroidSansFallbackFull.ttf $(TARGET_DIR)/usr/share/fonts/droid/DroidSansFallbackFull.ttf
+	$(INSTALL) -D -m 0644 $(@D)/DroidSansFallback.ttf $(TARGET_DIR)/usr/share/fonts/droid/DroidSansFallback.ttf
 endef
 
 $(eval $(generic-package))
