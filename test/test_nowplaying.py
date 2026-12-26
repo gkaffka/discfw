@@ -2,7 +2,7 @@ import re
 
 import pytest
 
-from harness.ui import PAUSE, PLAY
+from harness.ui import PAUSE, PLAY, STOP
 
 pytestmark = pytest.mark.ui
 
@@ -239,6 +239,79 @@ def test_menu_lyrics_without_lyrics_toasts(ui, mpd):
     assert ui.state()["modal"] == 0
 
 
+def png_rgb_rows(path):
+    import struct
+    import zlib
+    with open(path, "rb") as f:
+        data = f.read()
+    pos, idat = 8, bytearray()
+    while pos < len(data):
+        length = struct.unpack(">I", data[pos:pos + 4])[0]
+        kind = data[pos + 4:pos + 8]
+        if kind == b"IDAT":
+            idat += data[pos + 8:pos + 8 + length]
+        pos += 12 + length
+    raw = zlib.decompress(idat)
+    stride = 1 + 360 * 3
+    return [raw[y * stride + 1:(y + 1) * stride] for y in range(360)]
+
+
+def test_swipe_up_opens_lyrics_and_highlights_in_accent(ui, mpd, dsys):
+    now_playing(ui, mpd, DAWN)
+    ui.wait(lambda s: s["cover"] == 1 and s["lyrics"] == 3, what="cover and lyrics")
+    mpd.cmd("pause 1")
+    mpd.cmd("seek 0 1.2")
+    ui.wait(lambda s: s["state"] == PAUSE and s["elapsed"] >= 1000, what="Dawn paused at line 1")
+    # Ensure cover_page starts at 0 so the cover-swipe assertion cannot pass via fallback to cover_click().
+    tap(ui, cover(ui))
+    assert ui.state()["cvpage"] == 0
+    ui.back()
+    assert ui.state()["modal"] == 0
+
+    # Swipe up starting on the cover opens lyrics directly (not the cover page).
+    ui.swipe(180, 210, 180, 110)
+    st = ui.state()
+    assert (st["modalk"], st["cvpage"], st["synced"]) == ("custom", 1, 1)
+    assert st["lyrline"] >= 0
+    shot = ui.shot("lyrics-accent")
+    ui.back()
+    assert ui.state()["modal"] == 0
+
+    # Swipe up from lower area also opens lyrics directly.
+    ui.swipe(180, 270, 180, 130)
+    assert ui.state()["cvpage"] == 1
+    ui.back()
+    assert ui.state()["modal"] == 0
+
+    # Also works when Cover style is None (wait for async setting update to hide cover box).
+    dsys.set("ui.cover_mode", "none")
+    ui.wait(lambda _: not [t for t in ui.targets() if t.kind == "obj" and abs(t.x - 180) < 10 and t.w > 80],
+            what="cover hidden")
+    ui.swipe(180, 260, 180, 120)
+    assert ui.state()["cvpage"] == 1
+    ui.back()
+    assert ui.state()["modal"] == 0
+
+    # Verify the active lyric line renders in the teal accent color (0x009688).
+    rows = png_rgb_rows(shot)
+    accent_px = 0
+    for y in range(130, 230):
+        row = rows[y]
+        for x in range(40, 320):
+            r, g, b = row[x * 3], row[x * 3 + 1], row[x * 3 + 2]
+            if r < 40 and g > 100 and b > 90:
+                accent_px += 1
+    assert accent_px > 50, f"expected accent-colored active lyric pixels, got {accent_px}"
+
+
+def test_swipe_up_without_lyrics_toasts(ui, mpd):
+    now_playing(ui, mpd, LONG)
+    n = ui.wait(lambda s: s["lyrics"] == -1, what="lyrics lookup done")["toastn"]
+    ui.swipe(180, 270, 180, 130)
+    assert ui.wait_toast(n)["toast"] == "No lyrics for this song"
+    assert ui.state()["modal"] == 0
+
+
 def test_menu_song_info(ui, mpd):
     now_playing(ui, mpd, DAWN)
     ui.wait(lambda s: s["lyrics"] == 3, what="lyrics found")
@@ -324,3 +397,122 @@ def test_rotate_on_cover_seeks(ui, mpd):
     back = float(mpd.wait(lambda s: float(s["elapsed"]) < ahead - 15, what="seek back")["elapsed"])
     assert back <= 12
     assert ui.state()["title"] == "Long Song"
+
+
+def test_cover_now_playing_layout_navigation_seek_and_persistence(stack, ui, mpd, dsys):
+    import math
+    import pathlib
+    from harness.util import until
+
+    assert dsys.get("ui.np_layout") == "classic"
+    now_playing(ui, mpd, DAWN)
+    ui.wait(lambda s: s["cover"] == 1 and s["lyrics"] == 3, what="cover and lyrics")
+    mpd.cmd("pause 1")
+    mpd.cmd("seek 0 1.2")
+    ui.wait(lambda s: s["state"] == PAUSE and s["elapsed"] >= 1000, what="Dawn paused with cover and lyrics")
+    ui.shot("np-classic-cover")
+
+    # Switch to Cover layout via Settings -> Display -> Now playing layout.
+    ui.goto("settings")
+    ui.tap_row("Display")
+    ui.tap_row("Now playing layout")
+    ui.shot("np-layout-picker")
+    mark = stack.watch.mark()
+    ui.tapt("Cover")
+    stack.watch.wait("set", lambda kv: kv["key"] == "ui.np_layout", since=mark)
+    assert dsys.get("ui.np_layout") == "cover"
+    ui.goto("nowplaying")
+    ui.wait(lambda _: len([t for t in ui.targets() if t.kind == "slider"]) == 1, what="Cover layout slider shown")
+    ui.shot("np-cover-art")
+
+    # Every circular button stays strictly inside the 360x360 display with zero overlap.
+    btns = [t for t in ui.targets() if t.kind == "button"]
+    assert len(btns) == 6
+    for b in btns:
+        assert math.hypot(b.x - 180, b.y - 180) + b.w / 2 <= 180, f"button clips bezel: {b}"
+    for i, a in enumerate(btns):
+        for b in btns[i + 1:]:
+            assert abs(a.x - b.x) >= (a.w + b.w) / 2 or abs(a.y - b.y) >= (a.h + b.h) / 2, \
+                f"buttons overlap: {a} & {b}"
+
+    # Standard Queue button still opens Queue in Cover layout.
+    queue_btn = min(btns, key=lambda t: (t.y, t.x))
+    tap(ui, queue_btn)
+    assert ui.state()["nav"] == "home>nowplaying>queue"
+    ui.back()
+    assert ui.state()["nav"] == "home>nowplaying"
+
+    # Swipe up opens lyrics in Cover layout too, and shade swipe-down still works.
+    ui.swipe(180, 175, 180, 70)
+    assert ui.state()["cvpage"] == 1
+    ui.back()
+    assert ui.state()["modal"] == 0
+    ui.swipe(180, 6, 180, 200)
+    assert ui.state()["shade"] == 1
+    ui.back()
+    assert ui.state()["shade"] == 0
+
+    # Track without cover art shows accent-tinted concentric disc placeholder and allows slider seek.
+    mpd.cmd("clear")
+    mpd.cmd(f'add "{LONG}"')
+    mpd.cmd("play 0")
+    ui.wait(lambda s: s["title"] == "Long Song" and s["cover"] == 0, what="Long Song playing")
+    bar = next(t for t in ui.targets() if t.kind == "slider")
+    ui.tap(bar.x + bar.w // 4, bar.y)
+    mpd.wait(lambda s: float(s["elapsed"]) > 30, what="slider seeked forward")
+    ui.wait(lambda s: s["elapsed"] >= 28000, what="UI shows seeked elapsed")
+    shot = ui.shot("np-cover-disc-teal")
+    rows = png_rgb_rows(shot)
+    teal_bg_px = 0
+    for y in range(60, 120):
+        row = rows[y]
+        for x in range(120, 240):
+            r, g, b = row[x * 3], row[x * 3 + 1], row[x * 3 + 2]
+            if g > r + 15 and b > r + 10:
+                teal_bg_px += 1
+    assert teal_bg_px > 500, f"expected teal-tinted disc placeholder background, got {teal_bg_px} px"
+
+    # Drag slider back toward the start and to the far right edge (clamped to duration - 1 s).
+    ui.swipe(bar.x + bar.w // 4, bar.y, bar.x - bar.w // 3, bar.y, 180)
+    mpd.wait(lambda s: float(s["elapsed"]) < 15, what="slider dragged backward")
+    ui.swipe(bar.x, bar.y, bar.x + bar.w // 2, bar.y, 180)
+    mpd.wait(lambda s: 35 < float(s["elapsed"]) < 39.8, what="slider clamped near end")
+
+    # Tapping the slider while stopped is safely ignored.
+    mpd.cmd("stop")
+    ui.wait(lambda s: s["state"] == STOP, what="playback stopped")
+    ui.tap(bar.x + bar.w // 4, bar.y)
+    assert ui.state()["state"] == STOP
+
+    # Persistence across discui restart and live reset back to Classic.
+    cfg = pathlib.Path(stack.path("data", "settings"))
+    until(lambda: cfg.exists() and "ui.np_layout=cover" in cfg.read_text(), "settings saved to disk")
+    stack.restart_discui()
+    ui = stack.ui
+    ui.goto("nowplaying")
+    assert len([t for t in ui.targets() if t.kind == "slider"]) == 1
+    stack.ui_barrier()
+    dsys.reset("ui.np_layout")
+    ui.wait(lambda _: not [t for t in ui.targets() if t.kind == "slider"], what="Classic layout restored")
+
+
+@pytest.mark.parametrize("accent, font, name", [
+    ("purple", "medium", "np-cover-disc-purple"),
+    ("orange", "large", "np-cover-disc-orange-large"),
+])
+def test_cover_disc_placeholder_follows_accent_and_font(make_stack, accent, font, name):
+    st = make_stack(settings={"ui.np_layout": "cover", "ui.accent": accent, "ui.font": font})
+    now_playing(st.ui, st.mpd, LONG)
+    st.ui.wait(lambda s: s["title"] == "Long Song" and s["cover"] == 0, what="Long Song playing")
+    shot = st.ui.shot(name)
+    rows = png_rgb_rows(shot)
+    tinted = 0
+    for y in range(60, 120):
+        row = rows[y]
+        for x in range(120, 240):
+            r, g, b = row[x * 3], row[x * 3 + 1], row[x * 3 + 2]
+            if accent == "purple" and r > g + 8 and b > g + 12:
+                tinted += 1
+            elif accent == "orange" and r > b + 20 and g > b + 8:
+                tinted += 1
+    assert tinted > 500, f"expected {accent}-tinted disc placeholder pixels, got {tinted}"
