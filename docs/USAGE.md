@@ -14,11 +14,11 @@ This page shows how to use the UI, the buttons, the settings, the network, Bluet
 - **Lock screen:** it shows when the screen comes on. The `lock.*` settings control it. Swipe up to unlock.
 - **Long names:** they scroll automatically. `ui.marquee` sets which names scroll: all, only the song that plays, or off. To scroll a name manually, hold its row and drag sideways.
 - **Current song:** tap it in a list to open Now playing. This works in Folders, Library, Queue and playlists. Playback continues from the current position. If the song is paused, it continues.
-- **Now playing:** to seek, hold the cover and turn it. 1 full turn = 1 minute. `ui.cover_mode` sets the cover style: none, static, rotating or vinyl. Tap ♡ to add or remove the current song from the `Favorites` playlist. Tap ≡ to open the menu.
+- **Now playing:** `ui.np_layout` sets the layout: classic (default) or cover (full-bleed cover background with a seekable progress bar and an accent-tinted disc placeholder when no cover is present). In classic layout, hold the cover and turn it to seek (1 full turn = 1 minute), and `ui.cover_mode` sets the cover style: none, static, rotating or vinyl. Tap ♡ to add or remove the current song from the `Favorites` playlist. Tap ≡ to open the menu. Swipe up to open lyrics directly.
 - **Cover and lyrics:**
-  - Tap the cover to show it full screen.
+  - Tap the cover (in classic layout) to show it full screen, or swipe up on Now playing to open [lyrics](#lyrics) directly.
   - If the song has [lyrics](#lyrics), swipe left or tap the dots to show them. The view opens on the page that you saw last.
-  - Synced lyrics scroll with playback. Drag them to read ahead. The automatic scroll starts again after 4 s.
+  - Synced lyrics scroll with playback and highlight the active line in the accent color. Drag them to read ahead. The automatic scroll starts again after 4 s.
   - While lyrics show and a song plays, the screen can stay on. `ui.lyrics_awake` turns this on (off by default); then the screen does not dim and does not turn off while lyrics show. The power button still turns the screen off.
   - Hold a line to seek to it.
   - To close the view, tap or swipe back.

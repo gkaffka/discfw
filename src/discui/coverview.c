@@ -54,7 +54,7 @@ static void recolor(struct cv *v, int i, bool on)
 	if (i < 0 || i >= (int)lv_obj_get_child_count(v->list))
 		return;
 	l = lv_obj_get_child(v->list, i);
-	lv_obj_set_style_text_color(l, on ? lv_color_white() : lv_color_hex(0x707070), 0);
+	lv_obj_set_style_text_color(l, on ? app.accent : lv_color_hex(0x707070), 0);
 }
 
 static void center_on(struct cv *v, int i, bool anim)
