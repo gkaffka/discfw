@@ -123,6 +123,15 @@ int state_get_int(const char *k, int def);
 void state_set(const char *k, const char *v);
 void state_set_int(const char *k, int v);
 
+#define FAV_PLAYLIST "Favorites"
+void favs_invalidate(void);
+bool favs_has(const char *uri);
+bool favs_same_uri(const char *a, const char *b);
+int favs_toggle(const char *uri);
+int favs_add(char *const *uris, int n);
+int favs_count(void);
+char *const *favs_uris(void);
+
 void cover_init(void);
 void through_init(void);
 void plimport_init(void);
@@ -163,7 +172,7 @@ const char *eq_active_summary(char *buf, size_t len);
 
 void folders_open_at(const char *path, const char *select_name);
 void folders_open_uri(const char *uri);
-void playlist_add_uris(char *const *uris, int n, const char *suggest);
+void playlist_add_uris(char *const *uris, int n, const char *suggest, const char *exclude);
 void settings_open_page(const char *page);
 const char *settings_page_id(void);
 const char *profile_label(const char *profile);

@@ -135,6 +135,8 @@ void app_notify(uint32_t evs)
 {
 	int n = n_listeners;
 
+	if (evs & EV_PLAYLISTS)
+		favs_invalidate();
 	notify_depth++;
 	for (int i = 0; i < n; i++)
 		if (!listeners[i].dead && (listeners[i].mask & evs))

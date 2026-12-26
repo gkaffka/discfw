@@ -74,10 +74,13 @@ static void on_event(uint32_t evs, void *ctx)
 {
 	struct queue *q = ctx;
 
-	if (evs & (EV_QUEUE | EV_SETTINGS))
+	if (evs & (EV_QUEUE | EV_SETTINGS)) {
 		reload(q, false);
-	else
+	} else {
+		if (evs & EV_PLAYLISTS)
+			set_title(q);
 		vlist_refresh(q->list);
+	}
 }
 
 static void click(void *ctx, int row)
@@ -88,7 +91,7 @@ static void click(void *ctx, int row)
 		mpdc_play_pos(idx);
 }
 
-enum { Q_PLAY, Q_NEXT, Q_UP, Q_DOWN, Q_REMOVE, Q_FOLDER, Q_INFO };
+enum { Q_PLAY, Q_NEXT, Q_UP, Q_DOWN, Q_REMOVE, Q_FAV, Q_FOLDER, Q_INFO };
 
 static void item_picked(int choice, void *ctx)
 {
@@ -118,6 +121,9 @@ static void item_picked(int choice, void *ctx)
 	case Q_REMOVE:
 		mpdc_queue_delete(idx);
 		break;
+	case Q_FAV:
+		favs_toggle(it->uri);
+		break;
 	case Q_FOLDER:
 		path = mpdc_path_for_uri(it->uri);
 		if (path && (slash = strrchr(path, '/'))) {
@@ -134,13 +140,16 @@ static void item_picked(int choice, void *ctx)
 
 static void hold(void *ctx, int row)
 {
-	static const char *const items[] = { "Play", "Play next", "Move up", "Move down", "Remove", "Go to folder", "File" };
 	struct queue *q = ctx;
 	const struct item *it = pager_at(&q->z, q->g.map[row]);
 	char buf[256];
 
-	if (it)
-		ui_menu(song_label(it, buf, sizeof(buf)), items, 7, item_picked, (void *)(intptr_t)q->g.map[row]);
+	if (!it)
+		return;
+	const char *items[] = { "Play",	  "Play next", "Move up",      "Move down",
+				"Remove", favs_has(it->uri) ? "Remove from favorites" : "Add to favorites",
+				"Go to folder", "File" };
+	ui_menu(song_label(it, buf, sizeof(buf)), items, 8, item_picked, (void *)(intptr_t)q->g.map[row]);
 }
 
 static const struct vlist_ops ops = { .count = count, .row = row, .click = click, .hold = hold };
@@ -246,7 +255,7 @@ static lv_obj_t *create(void *arg)
 	lv_obj_set_pos(q->list, 0, CONTENT_Y);
 	vlist_set_empty(q->list, "Queue is empty");
 	reload(q, true);
-	app_listen(q->scr, EV_QUEUE | EV_SONG | EV_STATUS | EV_SETTINGS, on_event, q);
+	app_listen(q->scr, EV_QUEUE | EV_PLAYLISTS | EV_SONG | EV_STATUS | EV_SETTINGS, on_event, q);
 	lv_obj_add_event_cb(q->scr, on_delete, LV_EVENT_DELETE, q);
 	return q->scr;
 }

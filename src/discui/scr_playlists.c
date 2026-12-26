@@ -2,6 +2,7 @@
 #include "mpdc.h"
 #include "ui.h"
 
+#include <disc/paths.h>
 #include <disc/settings.h>
 
 #include <disc/text.h>
@@ -52,7 +53,7 @@ static void row(void *ctx, int idx, struct vrow *r)
 
 	r->icon = LV_SYMBOL_FILE;
 	r->icon_tint = true;
-	r->icon_color = lv_color_hex(ICON_PLAYLIST);
+	r->icon_color = !strcmp(p->names[idx], FAV_PLAYLIST) ? app.accent : lv_color_hex(ICON_PLAYLIST);
 	snprintf(r->text, sizeof(r->text), "%s", p->names[idx]);
 	r->active = !strcmp(p->names[idx], app_loaded_playlist());
 	mode_key(key, sizeof(key), p->names[idx]);
@@ -139,14 +140,15 @@ static void item_picked(int choice, void *ctx)
 		return;
 	switch (choice) {
 	case 0:
-		if (mpdc_playlist_play(p->names[p->target], 0))
-			nav_push(&scr_np, NULL);
-		break;
 	case 1:
-		if (mpdc_playlist_play(p->names[p->target], 0)) {
-			mpdc_set_order("random");
-			nav_push(&scr_np, NULL);
+		if (mpdc_list_len(p->names[p->target]) <= 0) {
+			ui_toast("No music here");
+			break;
 		}
+		if (mpdc_playlist_play(p->names[p->target], choice ? -1 : 0))
+			nav_push(&scr_np, NULL);
+		else
+			ui_toast("Could not start playback");
 		break;
 	case 2:
 		ui_text_input("Rename", p->names[p->target], false, renamed, p);
@@ -254,13 +256,14 @@ struct pl {
 	struct pager z;
 	struct groups g;
 	int target;
+	int menu_map[6];
 	char **labels, **presets;
 	int n_presets;
 };
 
-static bool pl_is_current(const struct pl *p, int idx, const struct item *it)
+static bool pl_is_current(const struct item *it)
 {
-	return idx == app.mpd.song_pos && !strcmp(it->uri, app.mpd.cur.uri) && !strcmp(p->name, app_loaded_playlist());
+	return app.mpd.cur.uri[0] && favs_same_uri(it->uri, app.mpd.cur.uri);
 }
 
 static void pl_reload(struct pl *p)
@@ -290,7 +293,7 @@ static void pl_row(void *ctx, int row, struct vrow *r)
 
 	const struct item *it = pager_at(&p->z, idx);
 
-	r->active = it && pl_is_current(p, idx, it);
+	r->active = it && pl_is_current(it);
 	if (!it)
 		return;
 	snprintf(r->text, sizeof(r->text), "%s", song_label(it, buf, sizeof(buf)));
@@ -301,10 +304,12 @@ static void pl_row(void *ctx, int row, struct vrow *r)
 
 static void pl_play(struct pl *p, int idx)
 {
-	if (!strcmp(p->name, app_loaded_playlist()) && app.mpd.queue_len == p->z.n)
+	if (!strcmp(p->name, app_loaded_playlist()) && app.mpd.queue_len == p->z.n) {
 		mpdc_play_pos(idx);
-	else
-		mpdc_playlist_play(p->name, idx);
+	} else if (!mpdc_playlist_play(p->name, idx)) {
+		ui_toast("Could not start playback");
+		return;
+	}
 	nav_push(&scr_np, NULL);
 }
 
@@ -314,9 +319,11 @@ static void pl_click(void *ctx, int row)
 	int idx = groups_track_at(&p->g, row);
 	const struct item *it = pager_at(&p->z, idx);
 
-	if (idx >= 0 && !np_continue(it && pl_is_current(p, idx, it)))
+	if (idx >= 0 && !np_continue(it && pl_is_current(it)))
 		pl_play(p, idx);
 }
+
+enum { PL_PLAY, PL_UP, PL_DOWN, PL_REMOVE, PL_FAV, PL_FOLDER };
 
 static void pl_picked(int choice, void *ctx)
 {
@@ -328,22 +335,25 @@ static void pl_picked(int choice, void *ctx)
 
 	if (!it)
 		return;
-	switch (choice) {
-	case 0:
+	switch (p->menu_map[choice]) {
+	case PL_PLAY:
 		pl_play(p, i);
 		break;
-	case 1:
+	case PL_UP:
 		if (i > 0)
 			mpdc_playlist_move(p->name, i, i - 1);
 		break;
-	case 2:
+	case PL_DOWN:
 		if (i + 1 < p->z.n)
 			mpdc_playlist_move(p->name, i, i + 1);
 		break;
-	case 3:
+	case PL_REMOVE:
 		mpdc_playlist_remove(p->name, i);
 		break;
-	case 4:
+	case PL_FAV:
+		favs_toggle(it->uri);
+		break;
+	case PL_FOLDER:
 		path = mpdc_path_for_uri(it->uri);
 		if (path && (slash = strrchr(path, '/'))) {
 			*slash = 0;
@@ -356,15 +366,25 @@ static void pl_picked(int choice, void *ctx)
 
 static void pl_hold(void *ctx, int row)
 {
-	static const char *const items[] = { "Play from here", "Move up", "Move down", "Remove", "Go to folder" };
 	struct pl *p = ctx;
 	const struct item *it = pager_at(&p->z, p->g.map[row]);
+	const char *items[6];
+	int n = 0;
 	char buf[256];
 
 	if (!it)
 		return;
+#define ADD(id, text) (p->menu_map[n] = (id), items[n++] = (text))
+	ADD(PL_PLAY, "Play from here");
+	ADD(PL_UP, "Move up");
+	ADD(PL_DOWN, "Move down");
+	ADD(PL_REMOVE, "Remove");
+	if (strcmp(p->name, FAV_PLAYLIST))
+		ADD(PL_FAV, favs_has(it->uri) ? "Remove from favorites" : "Add to favorites");
+	ADD(PL_FOLDER, "Go to folder");
+#undef ADD
 	p->target = p->g.map[row];
-	ui_menu(song_label(it, buf, sizeof(buf)), items, 5, pl_picked, p);
+	ui_menu(song_label(it, buf, sizeof(buf)), items, n, pl_picked, p);
 }
 
 static const struct vlist_ops pl_ops = { .count = pl_count, .row = pl_row, .click = pl_click, .hold = pl_hold };
@@ -407,10 +427,20 @@ static void pl_title_picked(int idx, void *ctx)
 
 	switch (idx) {
 	case 0:
+		if (!p->z.n) {
+			ui_toast("No music here");
+			break;
+		}
 		if (mpdc_playlist_play(p->name, 0))
 			nav_push(&scr_np, NULL);
+		else
+			ui_toast("Could not start playback");
 		break;
 	case 1:
+		if (!p->z.n) {
+			ui_toast("No music here");
+			break;
+		}
 		if (p->z.n > SORT_MAX) {
 			ui_toast("Too many songs to sort");
 			break;
@@ -458,7 +488,7 @@ static lv_obj_t *pl_create(void *arg)
 	p->list = vlist_create(p->scr, &pl_ops, p);
 	lv_obj_set_size(p->list, SCR_W, SCR_H - CONTENT_Y);
 	lv_obj_set_pos(p->list, 0, CONTENT_Y);
-	vlist_set_empty(p->list, "Empty playlist");
+	vlist_set_empty(p->list, !strcmp(p->name, FAV_PLAYLIST) ? "No favorites yet" : "Empty playlist");
 	pl_reload(p);
 	if (!strcmp(p->name, app_loaded_playlist()) && app.mpd.song_pos >= 0 && app.mpd.song_pos < p->z.n)
 		vlist_scroll_to(p->list, groups_row_of(&p->g, app.mpd.song_pos), true);
@@ -522,28 +552,74 @@ static void add_picked(int idx, void *ctx)
 		add_named(a->names[idx - 1], a);
 }
 
-void playlist_add_uris(char *const *uris, int n, const char *suggest)
+void playlist_add_uris(char *const *uris, int n, const char *suggest, const char *exclude)
 {
 	struct add_ctx *a;
 	const char **items;
+	char **raw = NULL;
+	int n_raw;
 
+	if (n <= 0) {
+		ui_toast("Nothing to add (not in library)");
+		return;
+	}
 	if (pending_add)
 		add_free(pending_add);
 	a = calloc(1, sizeof(*a));
-	a->uris = calloc(n + 1, sizeof(char *));
-	for (int i = 0; i < n; i++)
-		if (strncmp(uris[i], "file://", 7) && uris[i][0] != '/')
-			a->uris[a->n++] = strdup(uris[i]);
+	if (!a)
+		return;
+	a->uris = calloc((size_t)n + 1, sizeof(char *));
+	if (!a->uris) {
+		add_free(a);
+		return;
+	}
+	for (int i = 0; i < n; i++) {
+		if (strncmp(uris[i], "file://", 7) && uris[i][0] != '/') {
+			char *dup = strdup(uris[i]);
+			if (dup)
+				a->uris[a->n++] = dup;
+		} else if (uris[i][0] == '/') {
+			char *rel = mpdc_uri_for_path(uris[i]);
+			if (rel && rel[0]) {
+				a->uris[a->n++] = rel;
+			} else {
+				const char *sd = disc_run_path("sdfile");
+				size_t sl = strlen(sd);
+				free(rel);
+				if (!strncmp(uris[i], sd, sl) && uris[i][sl] == '/') {
+					char buf[2200];
+					int r = snprintf(buf, sizeof(buf), "file://%s", uris[i]);
+					if (r > 0 && (size_t)r < sizeof(buf)) {
+						char *dup = strdup(buf);
+						if (dup)
+							a->uris[a->n++] = dup;
+					}
+				}
+			}
+		}
+	}
 	if (!a->n) {
 		ui_toast("Nothing to add (not in library)");
 		add_free(a);
 		return;
 	}
 	snprintf(a->suggest, sizeof(a->suggest), "%s", suggest ? suggest : "");
-	a->n_names = mpdc_playlists(&a->names);
-	if (a->n_names < 0)
-		a->n_names = 0;
-	items = calloc(a->n_names + 1, sizeof(char *));
+	n_raw = mpdc_playlists(&raw);
+	if (n_raw > 0) {
+		a->names = calloc((size_t)n_raw, sizeof(char *));
+		for (int i = 0; i < n_raw; i++) {
+			if (!a->names || (exclude && !strcmp(raw[i], exclude)))
+				free(raw[i]);
+			else
+				a->names[a->n_names++] = raw[i];
+		}
+		free(raw);
+	}
+	items = calloc((size_t)a->n_names + 1, sizeof(char *));
+	if (!items) {
+		add_free(a);
+		return;
+	}
 	items[0] = LV_SYMBOL_PLUS " New playlist…";
 	for (int i = 0; i < a->n_names; i++)
 		items[i + 1] = a->names[i];

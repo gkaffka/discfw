@@ -11,7 +11,7 @@ from harness.util import until
 pytestmark = pytest.mark.ui
 
 
-ROOT = ["Search…", "Artists", "Albums", "Songs", "Genres", "Composers", "Years", "Recently added", "Hi-res", "",
+ROOT = ["Search…", "Favorites", "Artists", "Albums", "Songs", "Genres", "Composers", "Years", "Recently added", "Hi-res", "",
         "Scan for changes"]
 VIEW_MENU = ["Play", "Shuffle", "Add to queue", "Add to playlist…"]
 ONCE = pytest.mark.stack(settings={"play.order": "once"})
@@ -335,12 +335,12 @@ def test_song_hold_menu_go_to_album_and_open_folder(stack, ui, mpd):
     library(ui, "Songs")
     ui.hold_row("Dawn")
     st = ui.state()
-    assert (st["modalt"], texts(ui)) == ("Dawn", ["Add to queue", "Add to playlist…", "Open folder", "Go to album"])
+    assert (st["modalt"], texts(ui)) == ("Dawn", ["Add to queue", "Add to playlist…", "Add to favorites", "Open folder", "Go to album"])
     ui.tap_row("Go to album")
     assert view(ui) == ("First Light", 3)
     assert texts(ui)[0] == "1. Dawn"
     ui.hold_row("2. Morning Road")
-    assert texts(ui) == ["Add to queue", "Add to playlist…", "Open folder"]
+    assert texts(ui) == ["Add to queue", "Add to playlist…", "Add to favorites", "Open folder"]
     ui.tap_row("Add to queue")
     assert mpd.queue_files() == ["Alpha Band/First Light/02 Morning Road.flac"]
     ui.hold_row("2. Morning Road")

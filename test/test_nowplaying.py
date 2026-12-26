@@ -27,11 +27,15 @@ def now_playing(ui, mpd, *uris, play=True):
 
 
 def buttons(ui):
-    return sorted((t for t in ui.targets() if t.kind == "button"), key=lambda t: (t.y > 250, t.x))
+    return sorted((t for t in ui.targets() if t.kind == "button"), key=lambda t: (t.y > 250, t.x > 180, t.y, t.x))
 
 
 def transport(ui):
-    return [b for b in buttons(ui) if b.y > 250]
+    return sorted((b for b in buttons(ui) if b.y > 250), key=lambda t: t.x)
+
+
+def fav_button(ui):
+    return buttons(ui)[2]
 
 
 def tap(ui, t):
@@ -74,12 +78,29 @@ def lyric_line(ui, text):
 
 def test_buttons_layout(ui, mpd):
     now_playing(ui, mpd, LONG)
-    queue, menu_btn = buttons(ui)[:2]
+    queue, menu_btn, fav_btn = buttons(ui)[:3]
     assert queue.x < 100 < 260 < menu_btn.x
+    assert fav_btn.x > 260 and fav_btn.y > menu_btn.y
+    assert fav_btn.text == "♡"
     prev, play, nxt = transport(ui)
     assert prev.x < play.x < nxt.x
     assert play.w > prev.w == nxt.w
     assert all(280 < b.y < 340 for b in (prev, play, nxt))
+
+
+def test_favorite_button_toggles_current_song(ui, mpd):
+    st = now_playing(ui, mpd, LONG)
+    assert (st["fav"], st["favn"]) == (0, 0)
+    tap(ui, fav_button(ui))
+    st = ui.wait_toast(st["toastn"])
+    assert st["toast"] == "Added to favorites"
+    assert (st["fav"], st["favn"]) == (1, 1)
+    assert fav_button(ui).text == "♥"
+    tap(ui, fav_button(ui))
+    st = ui.wait_toast(st["toastn"])
+    assert st["toast"] == "Removed from favorites"
+    assert (st["fav"], st["favn"]) == (0, 0)
+    assert fav_button(ui).text == "♡"
 
 
 def test_transport_buttons_drive_mpd(ui, mpd):
@@ -204,6 +225,10 @@ def test_empty_queue_shows_nothing_playing(ui):
     menu(ui, "Add to playlist…")
     assert ui.wait_toast(st["toastn"])["toast"] == "Song not in library yet"
     assert ui.state()["modal"] == 0
+    n = ui.state()["toastn"]
+    tap(ui, fav_button(ui))
+    assert ui.wait_toast(n)["toast"] == "Nothing playing"
+    assert ui.state()["favn"] == 0
 
 
 def test_menu_lyrics_without_lyrics_toasts(ui, mpd):

@@ -14,15 +14,74 @@
 #define LABEL 86
 #define SRC 360
 #define SCRUB_MS_PER_TURN 60000
+#define HEART_SZ 28
 
 struct np {
-	lv_obj_t *scr, *ring, *time, *fmt, *box, *img, *disc, *title, *artist, *play_lbl, *seek_lbl;
+	lv_obj_t *scr, *ring, *time, *fmt, *box, *img, *disc, *title, *artist, *play_lbl, *fav_lbl, *fav_img, *seek_lbl;
 	lv_timer_t *anim;
 	int angle, mode;
 	bool scrub;
 	unsigned scrub_start, scrub_target;
 	float scrub_last, scrub_acc;
 };
+
+static float heart_sdf(float x, float y)
+{
+	x = fabsf(x);
+	if (y + x > 1.0f) {
+		float dx = x - 0.25f, dy = y - 0.75f;
+		return sqrtf(dx * dx + dy * dy) - 0.35355339f;
+	}
+	float d1x = x, d1y = y - 1.0f;
+	float m = 0.5f * (x + y);
+	if (m < 0.0f)
+		m = 0.0f;
+	float d2x = x - m, d2y = y - m;
+	float d1 = d1x * d1x + d1y * d1y;
+	float d2 = d2x * d2x + d2y * d2y;
+	return sqrtf(d1 < d2 ? d1 : d2) * (x - y < 0.0f ? -1.0f : 1.0f);
+}
+
+static const lv_image_dsc_t *heart_icon(bool filled)
+{
+	static lv_image_dsc_t dsc[2];
+	static uint32_t px[2][HEART_SZ * HEART_SZ];
+	static bool ready;
+
+	if (!ready) {
+		const float half = HEART_SZ / 2.0f, scale = 19.0f;
+		for (int iy = 0; iy < HEART_SZ; iy++) {
+			for (int ix = 0; ix < HEART_SZ; ix++) {
+				float ux = (ix + 0.5f - half) / scale;
+				float uy = (half - (iy + 0.5f)) / scale + 0.5518f;
+				float d = heart_sdf(ux, uy) * scale;
+				float c_out = 0.5f - (fabsf(d + 1.0f) - 1.0f);
+				float c_fill = 0.5f - d;
+				if (c_out < 0.0f)
+					c_out = 0.0f;
+				else if (c_out > 1.0f)
+					c_out = 1.0f;
+				if (c_fill < 0.0f)
+					c_fill = 0.0f;
+				else if (c_fill > 1.0f)
+					c_fill = 1.0f;
+				px[0][iy * HEART_SZ + ix] = ((uint32_t)(c_out * 255.0f + 0.5f) << 24) | 0x00ffffffu;
+				px[1][iy * HEART_SZ + ix] = ((uint32_t)(c_fill * 255.0f + 0.5f) << 24) | 0x00ffffffu;
+			}
+		}
+		for (int i = 0; i < 2; i++) {
+			dsc[i].header.magic = LV_IMAGE_HEADER_MAGIC;
+			dsc[i].header.cf = LV_COLOR_FORMAT_ARGB8888;
+			dsc[i].header.w = HEART_SZ;
+			dsc[i].header.h = HEART_SZ;
+			dsc[i].header.stride = HEART_SZ * 4;
+			dsc[i].data_size = HEART_SZ * HEART_SZ * 4;
+			dsc[i].data = (const uint8_t *)px[i];
+		}
+		ready = true;
+	}
+	return &dsc[filled ? 1 : 0];
+}
 
 enum { CM_NONE, CM_STATIC, CM_ROTATING, CM_VINYL };
 
@@ -140,6 +199,7 @@ static void layout_mode(struct np *n)
 	lv_obj_align(n->box, LV_ALIGN_CENTER, 0, -30);
 	lv_obj_align(n->disc, LV_ALIGN_CENTER, 0, -30);
 	lv_obj_set_width(n->title, n->mode == CM_NONE ? 280 : 250);
+	lv_obj_set_width(n->artist, n->mode == CM_NONE ? 220 : 240);
 	lv_obj_align(n->title, LV_ALIGN_CENTER, 0, n->mode == CM_NONE ? -30 : 72);
 	lv_obj_align(n->artist, LV_ALIGN_CENTER, 0, n->mode == CM_NONE ? 4 : 98);
 	n->angle = 0;
@@ -147,11 +207,22 @@ static void layout_mode(struct np *n)
 	update_cover(n);
 }
 
+static void update_fav(struct np *n)
+{
+	bool has = app.mpd.cur.uri[0] != 0;
+	bool fav = has && favs_has(app.mpd.cur.uri);
+
+	lv_label_set_text(n->fav_lbl, fav ? "♥" : "♡");
+	lv_image_set_src(n->fav_img, heart_icon(fav));
+	lv_obj_set_style_image_recolor(n->fav_img, fav ? app.accent : has ? lv_color_white() : lv_color_hex(0x5a5a5a), 0);
+}
+
 static void update_song(struct np *n)
 {
 	char line[600];
 	const struct song *s = &app.mpd.cur;
 
+	update_fav(n);
 	if (!s->uri[0]) {
 		lv_label_set_text(n->title, app.mpd.connected ? "Nothing playing" : "Music service starting…");
 		lv_label_set_text(n->artist, "");
@@ -179,6 +250,8 @@ static void on_event(uint32_t evs, void *ctx)
 		layout_mode(n);
 	if (evs & EV_SONG)
 		update_song(n);
+	if (evs & EV_PLAYLISTS)
+		update_fav(n);
 	if (evs & EV_COVER)
 		update_cover(n);
 	if (evs & (EV_STATUS | EV_SYS | EV_SETTINGS | EV_VOLUME))
@@ -361,7 +434,7 @@ static void add_to_playlist(void)
 		ui_toast("Song not in library yet");
 		return;
 	}
-	playlist_add_uris(&u, 1, "");
+	playlist_add_uris(&u, 1, "", NULL);
 }
 
 static void menu_picked(int idx, void *ctx)
@@ -416,6 +489,16 @@ static void open_queue(lv_event_t *e)
 {
 	(void)e;
 	nav_push(&scr_queue, NULL);
+}
+
+static void toggle_fav(lv_event_t *e)
+{
+	(void)e;
+	if (!app.mpd.cur.uri[0]) {
+		ui_toast("Nothing playing");
+		return;
+	}
+	favs_toggle(app.mpd.cur.uri);
 }
 
 static void on_delete(lv_event_t *e)
@@ -498,6 +581,15 @@ static lv_obj_t *create(void *arg)
 	b = ui_round_button(n->scr, LV_SYMBOL_BARS, 40, open_menu, n);
 	lv_obj_set_style_bg_opa(b, LV_OPA_TRANSP, 0);
 	lv_obj_align(b, LV_ALIGN_CENTER, 128, -30);
+	b = ui_round_button(n->scr, "♡", 40, toggle_fav, n);
+	lv_obj_set_style_bg_opa(b, LV_OPA_TRANSP, 0);
+	lv_obj_align(b, LV_ALIGN_CENTER, 128, 26);
+	n->fav_lbl = lv_obj_get_child(b, 0);
+	lv_obj_set_style_text_opa(n->fav_lbl, LV_OPA_TRANSP, 0);
+	n->fav_img = lv_image_create(b);
+	lv_obj_center(n->fav_img);
+	lv_obj_set_clickable(n->fav_img, false);
+	lv_obj_set_style_image_recolor_opa(n->fav_img, LV_OPA_COVER, 0);
 
 	n->seek_lbl = ui_label(n->scr, app.font.clock, "");
 	lv_obj_set_style_bg_color(n->seek_lbl, lv_color_black(), 0);
@@ -510,7 +602,7 @@ static lv_obj_t *create(void *arg)
 	layout_mode(n);
 	update_song(n);
 	update_state(n);
-	app_listen(n->scr, EV_STATUS | EV_SONG | EV_COVER | EV_SECOND | EV_SETTINGS | EV_SYS | EV_VOLUME, on_event, n);
+	app_listen(n->scr, EV_STATUS | EV_SONG | EV_COVER | EV_SECOND | EV_SETTINGS | EV_SYS | EV_VOLUME | EV_PLAYLISTS, on_event, n);
 	lv_obj_add_event_cb(n->scr, on_delete, LV_EVENT_DELETE, n);
 	return n->scr;
 }
@@ -518,6 +610,7 @@ static lv_obj_t *create(void *arg)
 static void shown(lv_obj_t *scr)
 {
 	struct np *n = lv_obj_get_user_data(scr);
+	update_fav(n);
 	update_state(n);
 }
 

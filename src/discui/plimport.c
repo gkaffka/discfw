@@ -58,6 +58,47 @@ static void job_free(struct job *j)
 	free(j);
 }
 
+static bool needs_abs(const char *uri)
+{
+	return uri[0] == '#' || uri[0] == ' ' || uri[0] == '\t' ||
+	       ((unsigned char)uri[0] == 0xef && (unsigned char)uri[1] == 0xbb && (unsigned char)uri[2] == 0xbf);
+}
+
+static bool write_pl(const char *name, char *const *uris, int n, enum m3u_mode mode)
+{
+	char **norm = NULL;
+	bool ok;
+
+	if (n > 0) {
+		norm = calloc((size_t)n, sizeof(char *));
+		if (!norm)
+			return false;
+		for (int i = 0; i < n; i++) {
+			if (needs_abs(uris[i])) {
+				char buf[4200];
+				int r = snprintf(buf, sizeof(buf), "%s/%s", root, uris[i]);
+				if (r < 0 || (size_t)r >= sizeof(buf) || buf[0] != '/' || !(norm[i] = strdup(buf))) {
+					for (int j = 0; j < i; j++)
+						if (norm[j] != uris[j])
+							free(norm[j]);
+					free(norm);
+					return false;
+				}
+			} else {
+				norm[i] = uris[i];
+			}
+		}
+	}
+	ok = m3u_write(pl_dir, name, norm ? norm : uris, n, mode);
+	if (norm) {
+		for (int i = 0; i < n; i++)
+			if (norm[i] != uris[i])
+				free(norm[i]);
+		free(norm);
+	}
+	return ok;
+}
+
 static void run(struct job *j, struct m3u_index *ix)
 {
 	struct m3u_result r, have;
@@ -72,13 +113,25 @@ static void run(struct job *j, struct m3u_index *ix)
 	if (!r.n) {
 		j->status = ST_EMPTY;
 	} else if (j->mode == MODE_MERGE) {
+		size_t rn = strlen(root);
+		char **have_norm = NULL;
 		m3u_read_entries(path, &have);
-		j->n = m3u_merge_new(have.uris, have.n, r.uris, r.n, sdfile, &j->added);
+		if (have.n > 0 && (have_norm = malloc((size_t)have.n * sizeof(char *)))) {
+			for (int i = 0; i < have.n; i++) {
+				const char *u = have.uris[i];
+				if (rn && !strncmp(u, root, rn) && u[rn] == '/')
+					have_norm[i] = (char *)(u + rn + 1);
+				else
+					have_norm[i] = have.uris[i];
+			}
+		}
+		j->n = m3u_merge_new(have_norm ? have_norm : have.uris, have.n, r.uris, r.n, sdfile, &j->added);
+		free(have_norm);
 		m3u_result_free(&have);
 		if (j->n < 0)
 			j->n = 0;
-		j->status = !j->n || m3u_write(pl_dir, j->name, j->added.uris, j->n, M3U_APPEND) ? ST_OK : ST_WRITE;
-	} else if (m3u_write(pl_dir, j->name, r.uris, r.n, j->mode == MODE_NEW ? M3U_CREATE : M3U_REPLACE)) {
+		j->status = !j->n || write_pl(j->name, j->added.uris, j->n, M3U_APPEND) ? ST_OK : ST_WRITE;
+	} else if (write_pl(j->name, r.uris, r.n, j->mode == MODE_NEW ? M3U_CREATE : M3U_REPLACE)) {
 		j->n = r.n;
 		j->status = ST_OK;
 	} else {
@@ -236,10 +289,12 @@ static void finish(struct job *j)
 	if (j->status != ST_OK || !j->n)
 		return;
 	if (!strcmp(j->name, app_loaded_playlist())) {
-		if (j->mode == MODE_MERGE)
+		if (j->mode == MODE_MERGE) {
 			queue_append(&j->added);
-		else
+			mpdc_set_origin(mpdc_queue_origin());
+		} else {
 			mpdc_set_origin("");
+		}
 	}
 	app_notify(EV_PLAYLISTS);
 	if (j->open)

@@ -36,6 +36,14 @@ tapt() {
 	done
 	sleep 0.4
 }
+holdt() {
+	i=0
+	until printf 'holdt %s 0 800\n' "$(printf %s "$1" | sed 's/ /%20/g')" | socat -t3 - "UNIX-CONNECT:$R/discui.sock" | grep -q '^ok' || [ $i -ge 20 ]; do
+		sleep 0.25
+		i=$((i + 1))
+	done
+	sleep 1.2
+}
 check_soon() {
 	i=0
 	while [ "$($2)" != "$3" ] && [ $i -lt 20 ]; do
@@ -283,7 +291,7 @@ all=$(mpc -h "$R/mpd.sock" listall | wc -l | tr -d ' ')
 start_ui play.order=seq
 m clear
 ui goto library
-ui tap 180 "$(lib_row 3)"
+tapt Songs
 ui tap 180 "$(lib_row 0)"
 sleep 0.6
 check "Songs: Shuffle all queues every song" "$(qn) $(mpc -h "$R/mpd.sock" status | grep -o 'random: on')" "$all random: on"
@@ -291,7 +299,7 @@ check "Songs: Shuffle all queues every song" "$(qn) $(mpc -h "$R/mpd.sock" statu
 start_ui play.order=seq
 m clear
 ui goto library
-ui tap 180 "$(lib_row 3)"
+tapt Songs
 ui tap 180 "$(lib_row 1)"
 sleep 0.6
 check "Songs: tapped song plays, queue in title order" "$(cur) $(q | cut -d' ' -f1-3) $(qn)" "A/1.flac A/1.flac B/1.flac D/D1/1.flac $all"
@@ -299,21 +307,25 @@ check "Songs: tapped song plays, queue in title order" "$(cur) $(q | cut -d' ' -
 start_ui play.order=seq
 m clear
 ui goto library
-lib_menu "$(lib_row 3)" 1
+holdt Songs
+ui tap 180 "$(lib_row 1)"
+sleep 0.6
 check "hold Songs: Shuffle" "$(qn) $(mpc -h "$R/mpd.sock" status | grep -o 'random: on')" "$all random: on"
 
 start_ui play.order=seq
 m clear
 ui goto library
-lib_scroll
-lib_menu 134 0
+holdt Hi-res
+ui tap 180 "$(lib_row 0)"
+sleep 0.6
 check "hold Hi-res: Play, each song once" "$(q)" "HR/1.flac"
 
 start_ui play.order=seq
 m clear
 ui goto library
-lib_scroll
-lib_menu 85 0
+holdt "Recently added"
+ui tap 180 "$(lib_row 0)"
+sleep 0.6
 cue_check "hold Recently added: Play in album order, newer CUE albums first" \
 	"$(q | grep -o 'K/album.cue/track0001 K/album.cue/track0002 K/album.cue/track0003') $(q | grep -o 'L/1.flac L/2.flac$') $(q | wc -w)" \
 	"K/album.cue/track0001 K/album.cue/track0002 K/album.cue/track0003 L/1.flac L/2.flac 11"
@@ -322,8 +334,7 @@ start_ui play.order=seq
 printf 'A/1.flac\n' > "$W/data/mpd/playlists/T.m3u"
 ui goto library
 sleep 1
-ui hold 180 "$(lib_row 3)"
-sleep 1.5
+holdt Songs
 ui tap 180 "$(lib_row 3)"
 sleep 0.6
 ui tap 180 "$(lib_row 1)"
@@ -403,7 +414,7 @@ check "Queue: tap another song plays it from the start" "$(navs) $(cur) $(since 
 start_ui play.order=seq
 m clear
 ui goto library
-ui tap 180 "$(lib_row 3)"
+tapt Songs
 ui tap 180 "$(lib_row 1)"
 wait_cur A/1.flac
 m pause

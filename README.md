@@ -161,9 +161,9 @@ The flasher finds the stock version of the player's kernel (V2.57 or V2.73) and 
 | Equalizer | 10 presets, 10 user presets with 10 bands | AutoEQ files, your own presets with 20 parametric filters and 10 bands, a preset for each output and each set of headphones |
 | S/PDIF out (3.5 mm) | yes | yes |
 | External USB DAC | "USB AUDIO" mode | the output moves to it when you connect it; the DAC's own volume and buttons; also through a USB hub |
-| Library | songs, artists, albums, genres, favorites | songs, artists, albums, genres, composers, years, recently added, hi-res |
+| Library | songs, artists, albums, genres, favorites | favorites, songs, artists, albums, genres, composers, years, recently added, hi-res |
 | Search | no | yes |
-| Favorites | yes | no; use playlists |
+| Favorites | yes | yes, `Favorites` MPD playlist with ♡ button on Now playing and hold menus in lists |
 | Playlists | yes, M3U import and export | yes, MPD playlists; M3U import from the card, with paths from a computer or a phone adjusted; no export |
 | Delete files on the microSD card | yes | no; discfw mounts the card read-only |
 | Languages | 10 | English |

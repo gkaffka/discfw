@@ -706,11 +706,18 @@ bool m3u_write(const char *dir, const char *name, char *const *uris, int n, enum
 		return false;
 	snprintf(path, sizeof(path), "%s/%s.m3u", dir, name);
 	snprintf(tmp, sizeof(tmp), "%s.new", path);
-	if (!(f = fopen(append ? path : tmp, append ? "a" : "w")))
+	if (!(f = fopen(append ? path : tmp, append ? "a+" : "w")))
 		return false;
+	ok = true;
+	if (append && n > 0 && !fseek(f, 0, SEEK_END) && ftell(f) > 0 && !fseek(f, -1, SEEK_END)) {
+		int ch = fgetc(f);
+		if (fseek(f, 0, SEEK_END) || (ch != '\n' && fputc('\n', f) == EOF))
+			ok = false;
+	}
 	if ((buf = malloc(WRITE_BUF)))
 		setvbuf(f, buf, _IOFBF, WRITE_BUF);
-	ok = write_all(f, uris, n);
+	if (ok)
+		ok = write_all(f, uris, n);
 	if (fflush(f) || fsync(fileno(f)))
 		ok = false;
 	if (fclose(f))
@@ -727,18 +734,41 @@ bool m3u_write(const char *dir, const char *name, char *const *uris, int n, enum
 	return ok;
 }
 
+static char *trim_entry(char *line, bool first)
+{
+	char *s = line;
+	size_t n;
+
+	if (first && (unsigned char)s[0] == 0xef && (unsigned char)s[1] == 0xbb && (unsigned char)s[2] == 0xbf)
+		s += 3;
+	while (*s == ' ' || *s == '\t')
+		s++;
+	n = strlen(s);
+	while (n && (s[n - 1] == '\n' || s[n - 1] == '\r' || s[n - 1] == ' ' || s[n - 1] == '\t'))
+		n--;
+	s[n] = 0;
+	return s[0] && s[0] != '#' ? s : NULL;
+}
+
 int m3u_read_entries(const char *path, struct m3u_result *out)
 {
 	FILE *f = fopen(path, "r");
 	char line[PATH_LEN];
+	bool start = true, first = true;
 
 	memset(out, 0, sizeof(*out));
 	if (!f)
 		return -1;
 	while (fgets(line, sizeof(line), f)) {
-		line[strcspn(line, "\r\n")] = 0;
-		if (line[0] && line[0] != '#' && !m3u_result_add(out, line))
-			out->missing++;
+		size_t len = strlen(line);
+		bool full = len && line[len - 1] == '\n';
+		if (start) {
+			char *s = trim_entry(line, first);
+			first = false;
+			if (s && !m3u_result_add(out, s))
+				out->missing++;
+		}
+		start = full;
 	}
 	fclose(f);
 	return out->n;
@@ -748,15 +778,19 @@ int m3u_count(const char *path)
 {
 	FILE *f = fopen(path, "r");
 	char line[PATH_LEN];
-	bool start = true;
+	bool start = true, first = true;
 	int n = 0;
 
 	if (!f)
 		return -1;
 	while (n < M3U_MAX && fgets(line, sizeof(line), f)) {
 		size_t len = strlen(line);
-		n += start && line[0] != '\n' && line[0] != '\r' && line[0] != '#';
-		start = len && line[len - 1] == '\n';
+		bool full = len && line[len - 1] == '\n';
+		if (start) {
+			n += trim_entry(line, first) != NULL;
+			first = false;
+		}
+		start = full;
 	}
 	fclose(f);
 	return n;

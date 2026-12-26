@@ -16,7 +16,7 @@
 #define SEARCH_ALBUMS 30
 #define SEARCH_SONGS 100
 
-enum view { V_ROOT, V_SEARCH, V_ARTISTS, V_ALBUMS, V_SONGS, V_GENRES, V_COMPOSERS, V_YEARS, V_RECENT, V_HIRES, V_TRACKS };
+enum view { V_ROOT, V_SEARCH, V_FAVORITES, V_ARTISTS, V_ALBUMS, V_SONGS, V_GENRES, V_COMPOSERS, V_YEARS, V_RECENT, V_HIRES, V_TRACKS };
 enum kind { K_ROOT, K_GAP, K_SCAN, K_SECTION, K_DISC, K_NAME, K_ALBUM, K_YEAR, K_SONG, K_SHUFFLE };
 
 struct frame {
@@ -52,9 +52,9 @@ static const struct {
 	const char *label;
 	enum view v;
 } roots[] = {
-	{ "Search…", V_SEARCH }, { "Artists", V_ARTISTS }, { "Albums", V_ALBUMS },
-	{ "Songs", V_SONGS },     { "Genres", V_GENRES },   { "Composers", V_COMPOSERS },
-	{ "Years", V_YEARS },     { "Recently added", V_RECENT }, { "Hi-res", V_HIRES },
+	{ "Search…", V_SEARCH },  { "Favorites", V_FAVORITES }, { "Artists", V_ARTISTS },   { "Albums", V_ALBUMS },
+	{ "Songs", V_SONGS },     { "Genres", V_GENRES },       { "Composers", V_COMPOSERS }, { "Years", V_YEARS },
+	{ "Recently added", V_RECENT }, { "Hi-res", V_HIRES },
 };
 
 static const char *const sections[] = { "Artists", "Albums", "Songs" };
@@ -388,6 +388,9 @@ static void load(struct lib *l)
 	case V_SONGS:
 		load_songs(l);
 		break;
+	case V_FAVORITES:
+		/* handled by scr_playlist */
+		break;
 	}
 	if (f->v == V_ALBUMS || f->v == V_RECENT || f->v == V_HIRES)
 		for (int i = 0; i < l->al.n; i++)
@@ -617,6 +620,10 @@ static void click(void *ctx, int idx)
 			ui_text_input("Search", last_query, false, searched, l);
 			return;
 		}
+		if (n.v == V_FAVORITES) {
+			nav_push(&scr_playlist, (void *)FAV_PLAYLIST);
+			return;
+		}
 		if (n.v == V_ARTISTS)
 			n.tag = artist_tag();
 		else if (n.v == V_GENRES)
@@ -651,7 +658,7 @@ static void click(void *ctx, int idx)
 	}
 }
 
-enum { A_PLAY, A_SHUFFLE, A_QUEUE, A_PLAYLIST, A_FOLDER, A_ALBUM };
+enum { A_PLAY, A_SHUFFLE, A_QUEUE, A_PLAYLIST, A_FAV, A_FOLDER, A_ALBUM };
 
 static struct {
 	struct lib *l;
@@ -717,6 +724,14 @@ static int menu_songs(struct items *tmp, char ***uris)
 		(*uris)[0] = l->it.v[menu.item].uri;
 		return 1;
 	}
+	if (menu.src == V_FAVORITES) {
+		int nf = favs_count();
+		char *const *fv = favs_uris();
+		*uris = calloc(nf + 1, sizeof(char *));
+		for (int i = 0; i < nf; i++)
+			(*uris)[i] = fv[i];
+		return nf;
+	}
 	if (menu.src == V_SONGS)
 		n = mpdc_all_songs(tmp);
 	else if (menu.src == V_HIRES)
@@ -749,6 +764,28 @@ static void menu_picked(int idx, void *ctx)
 		push_tracks(l, menu.album, menu.artist, "");
 		return;
 	}
+	if (menu.map[idx] == A_FAV) {
+		if (menu.item >= 0 && menu.item < l->it.n)
+			favs_toggle(l->it.v[menu.item].uri);
+		return;
+	}
+	if (menu.src == V_FAVORITES && menu.map[idx] == A_QUEUE) {
+		added = favs_count() ? mpdc_playlist_enqueue(FAV_PLAYLIST) : 0;
+		snprintf(msg, sizeof(msg), "Added %d to queue", added < 0 ? 0 : added);
+		ui_toast(msg);
+		return;
+	}
+	if (menu.src == V_FAVORITES && (menu.map[idx] == A_PLAY || menu.map[idx] == A_SHUFFLE)) {
+		if (!favs_count()) {
+			ui_toast("No music here");
+			return;
+		}
+		if (mpdc_playlist_play(FAV_PLAYLIST, menu.map[idx] == A_SHUFFLE ? -1 : 0))
+			nav_push(&scr_np, NULL);
+		else
+			ui_toast("Could not start playback");
+		return;
+	}
 	if (menu.src == V_SONGS && menu.map[idx] == A_SHUFFLE) {
 		shuffle_all();
 		return;
@@ -772,7 +809,7 @@ static void menu_picked(int idx, void *ctx)
 		ui_toast(msg);
 		break;
 	case A_PLAYLIST:
-		playlist_add_uris(uris, n, menu.label);
+		playlist_add_uris(uris, n, menu.src == V_FAVORITES ? "" : menu.label, menu.src == V_FAVORITES ? FAV_PLAYLIST : NULL);
 		break;
 	case A_FOLDER:
 		if (n)
@@ -796,6 +833,8 @@ static void open_menu(struct lib *l, const char *title, bool song, bool folder, 
 	}
 	ADD(A_QUEUE, "Add to queue");
 	ADD(A_PLAYLIST, "Add to playlist…");
+	if (song && menu.item >= 0 && menu.item < l->it.n)
+		ADD(A_FAV, favs_has(l->it.v[menu.item].uri) ? "Remove from favorites" : "Add to favorites");
 	if (folder)
 		ADD(A_FOLDER, "Open folder");
 	if (album)
@@ -806,7 +845,7 @@ static void open_menu(struct lib *l, const char *title, bool song, bool folder, 
 
 static bool whole_view_menu(enum view v)
 {
-	return v == V_SONGS || v == V_HIRES || v == V_RECENT;
+	return v == V_FAVORITES || v == V_SONGS || v == V_HIRES || v == V_RECENT;
 }
 
 static void menu_reset(const char *label)

@@ -431,27 +431,44 @@ struct menu_ctx {
 	struct folders *f;
 	char path[2048];
 	int idx;
-	bool dir;
+	bool dir, cue;
 };
 
-enum { M_PLAY, M_SHUFFLE, M_QUEUE, M_CREATE, M_APPEND, M_APPEND_LOADED, M_RESCAN, M_MARK, M_INFO, M_GOTO_PLAYING };
+enum { M_PLAY, M_SHUFFLE, M_QUEUE, M_FAV, M_CREATE, M_APPEND, M_APPEND_LOADED, M_RESCAN, M_MARK, M_INFO, M_GOTO_PLAYING };
 
 static int menu_map[12];
 
-static void append_queue(const char *dir, bool recursive, const char *file)
+static char *resolve_file(const char *file, bool cue)
+{
+	char *dir_copy, *slash, *name, **one, *uri;
+
+	if (cue)
+		return mpdc_uri_for_path(file);
+	dir_copy = strdup(file);
+	slash = dir_copy ? strrchr(dir_copy, '/') : NULL;
+	if (!slash) {
+		free(dir_copy);
+		return NULL;
+	}
+	*slash = 0;
+	name = slash + 1;
+	mpdc_resolve(dir_copy, &name, 1, &one);
+	uri = one[0];
+	free(one);
+	free(dir_copy);
+	return uri;
+}
+
+static void append_queue(const char *dir, bool recursive, const char *file, bool cue)
 {
 	char **uris;
 	int n, added;
 	char msg[64];
 
 	if (file) {
-		char *dir_copy = strdup(file), *slash = strrchr(dir_copy, '/'), **one;
-		*slash = 0;
-		char *name = slash + 1;
-		mpdc_resolve(dir_copy, &name, 1, &one);
-		added = mpdc_append_uris(one, 1);
-		fsdir_free_strv(one, 1);
-		free(dir_copy);
+		char *uri = resolve_file(file, cue);
+		added = uri ? mpdc_append_uris(&uri, 1) : 0;
+		free(uri);
 	} else {
 		n = collect(dir, recursive, &uris);
 		added = mpdc_append_uris(uris, n);
@@ -479,8 +496,14 @@ static void menu_picked(int idx, void *ctx)
 		play_dir(f, m->path, 0, true);
 		break;
 	case M_QUEUE:
-		append_queue(m->path, true, m->dir ? NULL : m->path);
+		append_queue(m->path, true, m->dir ? NULL : m->path, m->cue);
 		break;
+	case M_FAV: {
+		char *uri = resolve_file(m->path, m->cue);
+		favs_toggle(uri ? uri : m->path);
+		free(uri);
+		break;
+	}
 	case M_CREATE:
 		rel_of(m->path, rel, sizeof(rel));
 		mpdc_playlist_name_for(name, sizeof(name), rel);
@@ -523,6 +546,7 @@ static void open_menu(struct folders *f, const char *path, bool dir, int idx)
 
 	m->f = f;
 	m->dir = dir;
+	m->cue = idx >= 0 && valid(f, idx) && dl(f)->v[idx].cue;
 	m->idx = idx;
 	snprintf(m->path, sizeof(m->path), "%s", path);
 #define ADD(id, text) (menu_map[n] = (id), items[n++] = (text))
@@ -530,6 +554,8 @@ static void open_menu(struct folders *f, const char *path, bool dir, int idx)
 	if (dir)
 		ADD(M_SHUFFLE, "Shuffle");
 	ADD(M_QUEUE, "Add to queue");
+	if (!dir)
+		ADD(M_FAV, favs_has(path) ? "Remove from favorites" : "Add to favorites");
 	if (dir) {
 		ADD(M_CREATE, "Create playlist");
 		ADD(M_APPEND, "Add to playlist…");
