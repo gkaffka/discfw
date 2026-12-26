@@ -27,12 +27,12 @@ def test_home_shows_six_tiles(ui):
     assert sorted(t.text for t in ui.targets()) == sorted(TILES)
 
 
-@pytest.mark.parametrize("layout", ["grid", "ring"])
+@pytest.mark.parametrize("layout", ["grid", "ring", "dial", "pills", "wheel"])
 def test_home_layout_geometry_and_navigation(make_stack, layout):
     ui = make_stack(settings={"ui.home_layout": layout}).ui
     targets = [t for t in ui.targets() if t.text in TILES]
     assert sorted(t.text for t in targets) == sorted(TILES)
-    if layout == "ring":
+    if layout in ("ring", "dial"):
         assert all(t.w == t.h for t in targets)
     else:
         assert all(t.w > t.h for t in targets)
@@ -40,8 +40,14 @@ def test_home_layout_geometry_and_navigation(make_stack, layout):
     # Every tile stays inside the 360x360 circular display, clears the top status bar, and never overlaps.
     for t in targets:
         assert t.y - t.h / 2 >= 32, f"{layout}: {t.text} overlaps status bar (top={t.y - t.h / 2})"
-        if layout == "ring":
+        if layout in ("ring", "dial"):
             assert math.hypot(t.x - 180, t.y - 180) + t.w / 2 <= 180, f"{layout}: {t.text} clips bezel"
+        elif layout == "pills":
+            # Stadium capsule: straight segment of half-width (w - h) / 2, semicircular endcaps of radius h / 2.
+            r = t.h / 2
+            seg = (t.w - t.h) / 2
+            for ex in (t.x - seg, t.x + seg):
+                assert math.hypot(ex - 180, t.y - 180) + r <= 180, f"{layout}: {t.text} endcap clips bezel"
         else:
             for cx in (t.x - t.w / 2, t.x + t.w / 2):
                 for cy in (t.y - t.h / 2, t.y + t.h / 2):
@@ -52,7 +58,7 @@ def test_home_layout_geometry_and_navigation(make_stack, layout):
             # Axis-aligned bounding boxes must not overlap (prevents any cross-tile hit-test bleed).
             assert abs(a.x - b.x) >= (a.w + b.w) / 2 or abs(a.y - b.y) >= (a.h + b.h) / 2, \
                 f"{layout}: {a.text} & {b.text} bounding boxes overlap"
-            if layout == "ring":
+            if layout in ("ring", "dial"):
                 d = math.hypot(a.x - b.x, a.y - b.y)
                 assert d >= (a.w + b.w) / 2 + 12, f"{layout}: {a.text} & {b.text} too close ({d:.1f})"
 
@@ -62,6 +68,58 @@ def test_home_layout_geometry_and_navigation(make_stack, layout):
         assert ui.state()["nav"] == "home>" + screen
         ui.back()
         assert ui.state()["nav"] == "home"
+
+
+def test_home_wheel_polar_hit_testing_and_shade(make_stack):
+    ui = make_stack(settings={"ui.home_layout": "wheel"}).ui
+
+    def pt(deg, r):
+        rad = math.radians(deg)
+        return round(180 + r * math.cos(rad)), round(188 + r * math.sin(rad))
+
+    # Taps outside the 78x58 interior buttons (outer rims, inner necks, and outer wedge corners) navigate cleanly.
+    wedge_taps = [
+        ("nowplaying", pt(240, 144)),  # Playing outer rim
+        ("nowplaying", pt(240, 44)),   # Playing inner neck
+        ("nowplaying", pt(218, 140)),  # Playing lower-left outer corner (adjacent to Playlists)
+        ("folders", pt(322, 140)),     # Folders lower-right outer corner (adjacent to Library)
+        ("library", pt(338, 140)),     # Library upper-right outer corner (wraps across 0 deg)
+        ("library", pt(18, 140)),      # Library lower-right outer corner (positive side of 0 deg)
+        ("queue", pt(60, 144)),        # Queue outer rim
+        ("settings", pt(120, 44)),     # Settings inner neck
+        ("playlists", pt(180, 144)),   # Playlists outer rim
+    ]
+    for screen, (x, y) in wedge_taps:
+        ui.tap(x, y)
+        assert ui.state()["nav"] == "home>" + screen, f"tap ({x},{y}) expected {screen}"
+        ui.back()
+        assert ui.state()["nav"] == "home"
+
+    # Center hub, 4-degree divider gap, and outside the wheel ignore taps.
+    for x, y in [(180, 188), (180, 90), (180, 350)]:
+        ui.tap(x, y)
+        assert ui.state()["nav"] == "home", f"dead zone tap ({x},{y}) unexpectedly navigated"
+
+    # Dragging from one wedge to another (from either outer rim or interior button) cancels navigation.
+    x0, y0 = pt(240, 140)
+    x1, y1 = pt(300, 140)
+    ui.swipe(x0, y0, x1, y1, 150)
+    assert ui.state()["nav"] == "home"
+    ui.swipe(130, 101, 230, 101, 150)
+    assert ui.state()["nav"] == "home"
+    ui.swipe(130, 101, 180, 188, 150)
+    assert ui.state()["nav"] == "home"
+
+    # Dragging between the interior button and outer rim of the same wedge still navigates.
+    ui.swipe(130, 101, x0, y0, 150)
+    assert ui.state()["nav"] == "home>nowplaying"
+    ui.back()
+    assert ui.state()["nav"] == "home"
+
+    # Shade swipe-down works cleanly on Wheel layout.
+    shade_open(ui)
+    ui.back()
+    assert ui.state()["shade"] == 0
 
 
 def test_home_ring_circular_hit_testing_and_shade(make_stack):
@@ -101,27 +159,56 @@ def test_home_layout_switches_live_persists_and_resets(stack, ui, dsys):
     ui.wait(lambda _: (p := ui.find("Playing")) and p["w"] == p["h"] and abs(p["x"] - 180) <= 2,
             what="Ring layout applied live")
 
+    # Verify live rebuild through Dial, Pills, and Wheel, and ensure Wheel polar tap works after live switch.
+    dsys.set("ui.home_layout", "dial")
+    ui.wait(lambda _: (p := ui.find("Playing")) and p["w"] == p["h"] and p["x"] < 150,
+            what="Dial layout applied live")
+    dsys.set("ui.home_layout", "pills")
+    ui.wait(lambda _: (p := ui.find("Playing")) and p["w"] >= 160 and abs(p["x"] - 180) <= 2,
+            what="Pills layout applied live")
+    dsys.set("ui.home_layout", "wheel")
+    ui.wait(lambda _: (p := ui.find("Playing")) and p["w"] == 78 and p["h"] == 58,
+            what="Wheel layout applied live")
+    ui.tap(108, 63)
+    assert ui.state()["nav"] == "home>nowplaying"
+    ui.back()
+    assert ui.state()["nav"] == "home"
+
     # Wait for discsys debounced settings save, then verify persistence across discui restart
     cfg = pathlib.Path(stack.path("data", "settings"))
-    until(lambda: cfg.exists() and "ui.home_layout=ring" in cfg.read_text(), "settings saved to disk")
+    until(lambda: cfg.exists() and "ui.home_layout=wheel" in cfg.read_text(), "settings saved to disk")
     stack.restart_discui()
     ui = stack.ui
-    ring_playing = ui.find("Playing")
-    assert ring_playing["w"] == ring_playing["h"] and abs(ring_playing["x"] - 180) <= 2
+    wheel_playing = ui.find("Playing")
+    assert wheel_playing["w"] == 78 and wheel_playing["h"] == 58
 
     # Ensure restarted discui is registered with discsys before resetting live
     stack.ui_barrier()
     dsys.reset("ui.home_layout")
-    ui.wait(lambda _: (p := ui.find("Playing")) and p["w"] > p["h"], what="Grid layout restored on reset")
+    ui.wait(lambda _: (p := ui.find("Playing")) and p["w"] == 120 and p["h"] == 74,
+            what="Grid layout restored on reset")
+    # Outer-rim point that belongs to Wheel's Playing wedge must not trigger navigation on Grid.
+    ui.tap(108, 63)
+    assert ui.state()["nav"] == "home"
 
 
+@pytest.mark.parametrize("layout", ["ring", "dial", "pills", "wheel"])
 @pytest.mark.parametrize("font", ["small", "medium", "large"])
-def test_home_ring_labels_fit_in_all_fonts(make_stack, font):
-    ui = make_stack(settings={"ui.font": font, "ui.home_layout": "ring"}).ui
+def test_home_layout_labels_fit_in_all_fonts(make_stack, layout, font):
+    ui = make_stack(settings={"ui.font": font, "ui.home_layout": layout}).ui
     targets = {t.text: t for t in ui.targets() if t.text in TILES}
     assert set(targets) == set(TILES)
 
-    # Parse every text label rectangle from dump() and verify all 4 corners lie inside its circular tile.
+    wheel_sectors = {
+        "Playing": (212, 268),
+        "Folders": (272, 328),
+        "Library": (332, 28),
+        "Queue": (32, 88),
+        "Settings": (92, 148),
+        "Playlists": (152, 208),
+    }
+
+    # Parse every text label rectangle from dump() and verify all 4 corners lie inside its tile geometry.
     pat = re.compile(r"label\s+(\d+),(\d+)\s+(\d+)x(\d+)\s+text=(.+)$")
     checked = set()
     for line in ui.dump():
@@ -132,15 +219,31 @@ def test_home_ring_labels_fit_in_all_fonts(make_stack, font):
         if text not in targets:
             continue
         t = targets[text]
-        r = t.w / 2
         for cx in (x, x + w):
             for cy in (y, y + h):
-                assert math.hypot(cx - t.x, cy - t.y) <= r, \
-                    f"font={font}: label {text!r} corner ({cx},{cy}) overflows circle ({t.x},{t.y},r={r})"
+                if layout in ("ring", "dial"):
+                    r = t.w / 2
+                    assert math.hypot(cx - t.x, cy - t.y) <= r, \
+                        f"{layout}/{font}: label {text!r} corner ({cx},{cy}) overflows circle ({t.x},{t.y},r={r})"
+                elif layout == "pills":
+                    r = t.h / 2
+                    seg = (t.w - t.h) / 2
+                    dx = max(0.0, abs(cx - t.x) - seg)
+                    assert math.hypot(dx, cy - t.y) <= r, \
+                        f"{layout}/{font}: label {text!r} corner ({cx},{cy}) overflows pill ({t.x},{t.y},{t.w}x{t.h})"
+                else:
+                    assert t.x - t.w / 2 <= cx <= t.x + t.w / 2 and t.y - t.h / 2 <= cy <= t.y + t.h / 2, \
+                        f"{layout}/{font}: label {text!r} corner ({cx},{cy}) clips button ({t.x},{t.y},{t.w}x{t.h})"
+                    r = math.hypot(cx - 180, cy - 188)
+                    deg = math.degrees(math.atan2(cy - 188, cx - 180)) % 360
+                    a0, a1 = wheel_sectors[text]
+                    in_ang = (a0 <= deg <= a1) if a0 < a1 else (deg >= a0 or deg <= a1)
+                    assert 38 <= r <= 148 and in_ang, \
+                        f"{layout}/{font}: label {text!r} corner ({cx},{cy}) overflows wedge (r={r:.1f}, deg={deg:.1f})"
         checked.add(text)
     assert checked == set(TILES)
     if font == "large":
-        ui.shot("home-ring-large")
+        ui.shot(f"home-{layout}-large")
 
 
 @pytest.mark.parametrize("tile", TILES)
