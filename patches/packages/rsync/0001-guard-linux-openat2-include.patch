@@ -1,0 +1,39 @@
+From: discfw
+Subject: [PATCH] syscall: guard linux/openat2.h and openat2() on SYS_openat2
+
+rsync 3.4.3 unconditionally includes <linux/openat2.h> and compiles
+secure_relative_open_linux() under #ifdef __linux__. The stock 4.4 kernel
+headers lack openat2 (introduced in Linux 5.6); guarding both with
+defined(SYS_openat2) falls back cleanly to rsync's portable O_NOFOLLOW walk
+while keeping openat2 enabled on newer kernels (MAINLINE=1).
+---
+--- a/syscall.c
++++ b/syscall.c
+@@ -35,7 +35,9 @@
+ 
+ #ifdef __linux__
+ #include <sys/syscall.h>
++#ifdef SYS_openat2
+ #include <linux/openat2.h>
++#endif
+ #endif
+ 
+ #include "ifuncs.h"
+@@ -1691,7 +1693,7 @@
+ 	return 0;
+ }
+ 
+-#ifdef __linux__
++#if defined(__linux__) && defined(SYS_openat2)
+ static int secure_relative_open_linux(const char *basedir, const char *relpath, int flags, mode_t mode)
+ {
+ 	struct open_how how;
+@@ -1791,7 +1793,7 @@
+ 		return -1;
+ 	}
+ 
+-#ifdef __linux__
++#if defined(__linux__) && defined(SYS_openat2)
+ 	{
+ 		int fd = secure_relative_open_linux(basedir, relpath, flags, mode);
+ 		/* ENOSYS = kernel < 5.6 doesn't have the syscall even though

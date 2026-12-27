@@ -44,7 +44,7 @@ enum kind { R_SET, R_ACTION, R_INFO, R_PAGE, R_KV, R_HEADER };
 enum action {
 	A_SCAN, A_RESCAN, A_LIB_RESET, A_STORAGE, A_USBDAC, A_REBOOT, A_POWEROFF, A_RESET_UI, A_RESET_SETTINGS, A_ZONE, A_PROFILE,
 	A_SLEEP, A_WIFI, A_BT, A_EQ, A_SETTIME, A_BTRX, A_AIRPLAY, A_RTP, A_SOURCE, A_LICENSE, A_BLOBS, A_OSS, A_UPDATE, A_OTA,
-	A_CHANGELOG, A_NOTES
+	A_CHANGELOG, A_NOTES, A_SYNC, A_SYNC_KEY
 };
 
 struct srow {
@@ -89,6 +89,8 @@ static const char *page_title(const char *id)
 		return "Update";
 	if (!strcmp(id, "crossfade"))
 		return "Crossfade";
+	if (!strcmp(id, "sync"))
+		return "Sync from server";
 	if (!strncmp(id, "power.", 6)) {
 		snprintf(buf, sizeof(buf), "Profile: %s", profile_label(id + 6));
 		return buf;
@@ -234,6 +236,35 @@ static void crossfade_summary(char *out, size_t len)
 		snprintf(out, len, "%d s%s", s, set_get_bool("play.mixramp") ? " · MixRamp" : "");
 }
 
+static bool sync_ui_busy(void)
+{
+	return !strcmp(app.sys.sync.state, "checking") || !strcmp(app.sys.sync.state, "syncing");
+}
+
+static void sync_summary(char *out, size_t len)
+{
+	const char *st = app.sys.sync.state, *host = set_get("sync.host");
+
+	if (!strcmp(st, "checking"))
+		snprintf(out, len, "Checking…");
+	else if (!strcmp(st, "syncing")) {
+		if (app.sys.sync.total > 0)
+			snprintf(out, len, "Syncing %d / %d…", app.sys.sync.done, app.sys.sync.total);
+		else
+			snprintf(out, len, "Syncing…");
+	} else if (!strcmp(st, "ready")) {
+		if (app.sys.sync.copy > 0 && app.sys.sync.del > 0)
+			snprintf(out, len, "%d to sync · %d to delete", app.sys.sync.copy, app.sys.sync.del);
+		else if (app.sys.sync.copy > 0)
+			snprintf(out, len, "%d file%s to sync", app.sys.sync.copy, app.sys.sync.copy == 1 ? "" : "s");
+		else
+			snprintf(out, len, "%d file%s to delete", app.sys.sync.del, app.sys.sync.del == 1 ? "" : "s");
+	} else if (host[0])
+		snprintf(out, len, "%s", host);
+	else
+		snprintf(out, len, "Not configured");
+}
+
 static void add_page(struct spage *p, const char *page)
 {
 	struct srow *r = add(p, R_PAGE);
@@ -242,6 +273,8 @@ static void add_page(struct spage *p, const char *page)
 	snprintf(r->text, sizeof(r->text), "%s", page_title(page));
 	if (!strcmp(page, "crossfade"))
 		crossfade_summary(r->sub, sizeof(r->sub));
+	else if (!strcmp(page, "sync"))
+		sync_summary(r->sub, sizeof(r->sub));
 }
 
 static void add_settings(struct spage *p, const char *page)
@@ -579,6 +612,53 @@ static void update_rows(struct spage *p)
 		add_info(p, status);
 }
 
+static void sync_rows(struct spage *p)
+{
+	const char *st = app.sys.sync.state;
+	char line[160];
+	struct srow *r;
+
+	if (!strcmp(st, "checking")) {
+		r = add_action(p, A_SYNC, "Checking…", NULL);
+		snprintf(r->sub, sizeof(r->sub), "Tap to cancel");
+	} else if (!strcmp(st, "ready")) {
+		if (app.sys.sync.copy > 0 && app.sys.sync.del > 0)
+			snprintf(line, sizeof(line), "Sync %d · delete %d", app.sys.sync.copy, app.sys.sync.del);
+		else if (app.sys.sync.copy > 0)
+			snprintf(line, sizeof(line), "Sync %d file%s", app.sys.sync.copy, app.sys.sync.copy == 1 ? "" : "s");
+		else
+			snprintf(line, sizeof(line), "Delete %d file%s", app.sys.sync.del, app.sys.sync.del == 1 ? "" : "s");
+		r = add_action(p, A_SYNC, line, NULL);
+		r->accent = true;
+		snprintf(r->sub, sizeof(r->sub), "%s", set_get("sync.host"));
+	} else if (!strcmp(st, "syncing")) {
+		if (app.sys.sync.total > 0)
+			snprintf(line, sizeof(line), "Syncing %d / %d…", app.sys.sync.done, app.sys.sync.total);
+		else
+			snprintf(line, sizeof(line), "Syncing… %d", app.sys.sync.done);
+		r = add_action(p, A_SYNC, line, NULL);
+		r->accent = true;
+		snprintf(r->sub, sizeof(r->sub), "%s", app.sys.sync.file[0] ? app.sys.sync.file : "Tap to stop");
+	} else {
+		add_action(p, A_SYNC, "Check for changes", NULL);
+	}
+	if (!strcmp(st, "current"))
+		add_info(p, "Already in sync");
+	else if (!strcmp(st, "done")) {
+		if (app.sys.sync.done > 0 && app.sys.sync.del > 0)
+			snprintf(line, sizeof(line), "Synced %d · deleted %d", app.sys.sync.done, app.sys.sync.del);
+		else if (app.sys.sync.done > 0)
+			snprintf(line, sizeof(line), "Synced %d file%s", app.sys.sync.done, app.sys.sync.done == 1 ? "" : "s");
+		else
+			snprintf(line, sizeof(line), "Deleted %d file%s", app.sys.sync.del, app.sys.sync.del == 1 ? "" : "s");
+		add_info(p, line);
+	} else if (!strcmp(st, "error") && app.sys.sync.msg[0]) {
+		add_info(p, app.sys.sync.msg);
+	}
+	add_action(p, A_SYNC_KEY, "SSH public key", NULL);
+	add_settings(p, "sync");
+}
+
 static void library_rows(struct spage *p)
 {
 	unsigned songs, albums, artists;
@@ -596,6 +676,7 @@ static void library_rows(struct spage *p)
 	} else {
 		add_info(p, "Music service not running");
 	}
+	add_page(p, "sync");
 	add_action(p, A_SCAN, "Scan for changes", NULL);
 	add_action(p, A_RESCAN, "Rescan all files", NULL);
 	add_action(p, A_LIB_RESET, "Reset library database…", NULL);
@@ -610,6 +691,10 @@ static void build(struct spage *p)
 	p->n = 0;
 	if (!strcmp(p->id, "update")) {
 		update_rows(p);
+		return;
+	}
+	if (!strcmp(p->id, "sync")) {
+		sync_rows(p);
 		return;
 	}
 	if (!strcmp(p->id, "battery"))
@@ -648,6 +733,11 @@ static int count(void *ctx)
 	return ((struct spage *)ctx)->n;
 }
 
+static bool row_disabled(const struct spage *p, const struct set_def *d)
+{
+	return !set_needs_met(d) || (!strcmp(p->id, "sync") && sync_ui_busy());
+}
+
 static void row(void *ctx, int idx, struct vrow *r)
 {
 	struct spage *p = ctx;
@@ -672,7 +762,7 @@ static void row(void *ctx, int idx, struct vrow *r)
 			r->swatch = true;
 			r->swatch_color = app.accent;
 		}
-		r->disabled = !set_needs_met(&set_defs[s->def]);
+		r->disabled = row_disabled(p, &set_defs[s->def]);
 		break;
 	case R_INFO:
 		snprintf(r->text, sizeof(r->text), "%s", s->text);
@@ -915,6 +1005,78 @@ static void ota_tap(void)
 	}
 }
 
+static bool sync_asked;
+static unsigned sync_asked_seq;
+
+static void sync_start_cb(void *ctx)
+{
+	(void)ctx;
+	sysc_send("sync start");
+}
+
+static void sync_cancel_cb(void *ctx)
+{
+	(void)ctx;
+	sysc_send("sync cancel");
+}
+
+static void sync_confirm(void)
+{
+	char text[200];
+
+	if (app.sys.sync.copy > 0 && app.sys.sync.del > 0)
+		snprintf(text, sizeof(text), "Copy %d file%s and delete %d removed file%s?", app.sys.sync.copy,
+			 app.sys.sync.copy == 1 ? "" : "s", app.sys.sync.del, app.sys.sync.del == 1 ? "" : "s");
+	else if (app.sys.sync.copy > 0)
+		snprintf(text, sizeof(text), "Copy %d file%s from %s?", app.sys.sync.copy, app.sys.sync.copy == 1 ? "" : "s",
+			 set_get("sync.host"));
+	else
+		snprintf(text, sizeof(text), "Delete %d removed file%s?", app.sys.sync.del, app.sys.sync.del == 1 ? "" : "s");
+	ui_confirm(text, "Sync", sync_start_cb, NULL);
+}
+
+static void sync_tap(void)
+{
+	const char *st = app.sys.sync.state;
+
+	if (!strcmp(st, "ready")) {
+		sync_confirm();
+	} else if (!strcmp(st, "checking") || !strcmp(st, "syncing")) {
+		ui_confirm("Stop syncing?", "Stop", sync_cancel_cb, NULL);
+	} else {
+		sync_asked = true;
+		sync_asked_seq = app.sys.sync.seq;
+		sysc_send("sync preview");
+	}
+}
+
+static void sync_follow(struct spage *p)
+{
+	const char *st = app.sys.sync.state;
+
+	if (!sync_asked || strcmp(p->id, "sync") || app.sys.sync.seq == sync_asked_seq || !strcmp(st, "checking") ||
+	    !strcmp(st, "idle"))
+		return;
+	sync_asked = false;
+	if (!strcmp(st, "ready") && lv_screen_active() == p->scr && !ui_modal_active())
+		sync_confirm();
+}
+
+static void sync_show_key(void)
+{
+	char reply[2048], key[512] = "", buf[896];
+
+	if (disc_request(DISCSYS_SOCK, "sync key\n", reply, sizeof(reply), 5000) < 0 || !kv_get(reply, "key", key, sizeof(key)) ||
+	    !key[0]) {
+		ui_toast("Could not read SSH key");
+		return;
+	}
+	snprintf(buf, sizeof(buf),
+		 "Add this key to ~/.ssh/authorized_keys on your server (also saved at /usr/data/discfw/ssh/sync_key.pub):\n\n%s",
+		 key);
+	ui_info("SSH public key", buf);
+}
+
 static void ota_follow(struct spage *p)
 {
 	const char *st = app.sys.ota.state;
@@ -950,7 +1112,7 @@ static void click(void *ctx, int idx)
 	char page[48];
 
 	if (s->kind == R_SET) {
-		if (set_needs_met(&set_defs[s->def]))
+		if (!row_disabled(p, &set_defs[s->def]))
 			edit_setting(&set_defs[s->def]);
 		return;
 	}
@@ -1044,6 +1206,12 @@ static void click(void *ctx, int idx)
 	case A_NOTES:
 		nav_push(&scr_changelog, "update");
 		break;
+	case A_SYNC:
+		sync_tap();
+		break;
+	case A_SYNC_KEY:
+		sync_show_key();
+		break;
 	}
 }
 
@@ -1076,12 +1244,15 @@ static void on_event(uint32_t evs, void *ctx)
 	(void)evs;
 	refresh(ctx);
 	ota_follow(ctx);
+	sync_follow(ctx);
 }
 
 static void on_delete(lv_event_t *e)
 {
 	struct spage *p = lv_event_get_user_data(e);
 
+	if (!strcmp(p->id, "sync"))
+		sync_asked = false;
 	if (p->timer)
 		lv_timer_delete(p->timer);
 	free(p);

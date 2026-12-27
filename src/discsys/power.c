@@ -125,8 +125,8 @@ void power_on_bat(void)
 
 static bool busy(void)
 {
-	return ota_busy() || sys.play == PS_PLAY || (sys.mode == MODE_BTRX && sys.bt_dev[0]) || (sys.mode == MODE_AIRPLAY && sys.ap.active) ||
-	       (sys.mode == MODE_RTP && rtp_playing());
+	return ota_busy() || sync_busy() || sys.play == PS_PLAY || (sys.mode == MODE_BTRX && sys.bt_dev[0]) ||
+	       (sys.mode == MODE_AIRPLAY && sys.ap.active) || (sys.mode == MODE_RTP && rtp_playing());
 }
 
 void power_on_play_state(void)
@@ -198,8 +198,8 @@ static gboolean radio_check(gpointer data)
 		powered = sys.powered;
 		wifi_unused = bt_unused = 0;
 	}
-	radio_idle("wifi.enabled", "Wi-Fi", power_profile_int("wifi_idle_min"), now - sys.wifi_used < minute_ms || tcp_session(),
-		   &wifi_unused);
+	radio_idle("wifi.enabled", "Wi-Fi", power_profile_int("wifi_idle_min"),
+		   now - sys.wifi_used < minute_ms || tcp_session() || sync_busy(), &wifi_unused);
 	radio_idle("bt.enabled", "Bluetooth", power_profile_int("bt_idle_min"), now - sys.bt_used < minute_ms || sys.bt_dev[0] || bt_busy(),
 		   &bt_unused);
 	return G_SOURCE_CONTINUE;
@@ -304,6 +304,12 @@ void power_off(bool reboot)
 		ev_toast("Installing update. Don't turn off the player");
 		return;
 	}
+	if (sync_busy() && !lowbat_forced) {
+		logmsg(LOG_INFO, "%s refused: syncing music", reboot ? "reboot" : "power-off");
+		ev_toast("Syncing music. Stop sync first");
+		return;
+	}
+	sync_stop();
 	sys.shutting_down = true;
 	pending_reboot = reboot;
 	logmsg(LOG_INFO, "%s requested", reboot ? "reboot" : "power-off");

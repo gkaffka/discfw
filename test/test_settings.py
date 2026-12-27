@@ -138,7 +138,7 @@ def tsv_titles(path):
 def test_every_schema_page_is_reachable():
     root_ids = {pid for pid, _ in ROOT}
     profile_pages = {f"power.{v}" for v, _ in PROFILES}
-    assert set(PAGES) <= root_ids | profile_pages | {"update", "crossfade"}
+    assert set(PAGES) <= root_ids | profile_pages | {"update", "crossfade", "sync"}
     assert profile_pages <= set(PAGES)
 
 

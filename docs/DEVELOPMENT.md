@@ -131,6 +131,7 @@ Patches:
 | `bluez-alsa/0001-a2dp-aac-accept-old-rfa-channel-bits` | The Lenovo thinkplus LP23 asks for AAC stereo with the old reserved channel bits set. These bits now mean 5.1 and 7.1. bluez-alsa rejected the request. If the LP23 connected first, it stayed without audio. |
 | `lvgl/0001-canvas-drop-the-buffer-not-the-pointer-field` | The canvas destructor gave the address of its buffer pointer to the image cache. This caused "invalid magic" errors when the About QR code closed. The qrcode destructor now also clears the freed pointer. |
 | `libglib2/0001-meson-link-test-statx` | uClibc-ng declares `statx`, but the 4.4 headers do not have it. |
+| `rsync/0001-guard-linux-openat2-include` | rsync 3.4.3 includes `<linux/openat2.h>` unconditionally on Linux; the 4.4 headers lack `openat2` (Linux 5.6+), so guard it on `SYS_openat2` and fall back to rsync's `O_NOFOLLOW` walk. |
 | `linux-headers/0001-scripts-unifdef-rename-constexpr` | A build fix for gcc 15 (C23) on the PC. |
 | `brcm-patchram-plus/0001-wait-with-pause-not-sleep-uint-max` | The tool waits with `pause()` instead of a long `sleep()`. |
 | `brcm-patchram-plus/0002-wait-250-ms-for-the-firmware-to-boot` | The tool waits 250 ms after Launch RAM, as Linux `btbcm` does. Without the wait, the chip lost the reset, and the tool sent it again only after 4 s. |

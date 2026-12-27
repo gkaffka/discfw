@@ -29,6 +29,7 @@ void logmsg(int prio, const char *fmt, ...)
 static gboolean on_term(gpointer data)
 {
 	(void)data;
+	sync_stop();
 	cfg_flush();
 	g_main_loop_quit(sys.loop);
 	return G_SOURCE_REMOVE;
@@ -66,6 +67,7 @@ int main(int argc, char **argv)
 	rtp_init();
 	eq_init();
 	ota_init();
+	sync_init();
 	mpdc_init();
 	g_unix_signal_add(SIGTERM, on_term, NULL);
 	g_unix_signal_add(SIGINT, on_term, NULL);

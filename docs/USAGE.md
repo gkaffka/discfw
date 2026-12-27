@@ -322,6 +322,26 @@ On the player: `discfw ota status | check | install | cancel`.
 - With kio-zeroconf, KDE Dolphin shows the player under Network. On openSUSE, the package is `kdnssd`.
 - `net.ssh` turns the SSH server on or off.
 
+## Sync from server
+
+The player can pull music from a home server over Wi-Fi using SSH and `rsync`. Sync is strictly one-way from the server to the microSD card; nothing on the server is modified or deleted. The server must have `rsync` installed and allow SSH command execution (SFTP-only accounts are not supported).
+
+1. Connect the player to Wi-Fi.
+2. Go to Settings → Library → **Sync from server** and set:
+   - **Server host** (`sync.host`), **SSH port** (`sync.port`, default `22`) and **Username** (`sync.user`).
+   - **Server music folder** (`sync.path`): the path on the server, for example `/mnt/media/Music`.
+   - **SD card subfolder** (`sync.dest`): optional relative subfolder on the microSD card (leave empty for the card root).
+   - **Sync mode** (`sync.mode`):
+     - **Update changed** (default): copy missing files and files whose size changed.
+     - **Add only**: copy only files that do not exist on the card.
+     - **Mirror (delete removed)**: update changed files and delete files on the card that were removed from the server.
+   - **Authentication**: tap **SSH public key** to generate and view an Ed25519 key (saved at `/usr/data/discfw/ssh/sync_key.pub`) and add it to `~/.ssh/authorized_keys` on the server, or set **Password (optional)** (`sync.password`).
+3. Tap **Check for changes**. The player runs a dry-run preview without remounting the card writable and asks to confirm before copying.
+
+During a sync, the player remounts `/media/sd` read-write, transfers files comparing by size (so FAT32/exFAT timezone offsets do not trigger re-copies), flushes and remounts the card read-only, and scans the library automatically. Turning off the screen is safe: Wi-Fi and idle power-off stay suspended until the sync finishes or is stopped.
+
+On the player: `discfw sync status | preview | start | cancel | key`.
+
 ## MPD
 
 - MPD listens on TCP port 6600 and on `/run/mpd.sock`. `net.mpd` controls the TCP port. `net.mpd_password` sets an optional password.

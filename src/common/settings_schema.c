@@ -114,6 +114,13 @@ const struct set_def set_defs[] = {
 	  "CP1254=Turkish|CP1257=Baltic|CP1255=Hebrew|GB18030=Chinese (simplified)|CP950=Chinese (traditional)|"
 	  "CP932=Japanese (Shift-JIS)|EUC-JP=Japanese (EUC)|CP949=Korean",
 	  "library", "Lyrics encoding"),
+	S("sync.host", "", "sync", "Server host"),
+	S("sync.port", "22", "sync", "SSH port"),
+	S("sync.user", "", "sync", "Username"),
+	S("sync.password", "", "sync", "Password (optional)"),
+	S("sync.path", "", "sync", "Server music folder"),
+	S("sync.dest", "", "sync", "SD card subfolder"),
+	E("sync.mode", "update", "update=Update changed|add=Add only|mirror=Mirror (delete removed)", "sync", "Sync mode"),
 
 	E("power.battery", "balanced", PROFILES, "power", "Profile on battery"),
 	E("power.charger", "performance", PROFILES, "power", "Profile on charger"),

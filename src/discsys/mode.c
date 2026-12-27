@@ -135,6 +135,10 @@ int mode_request(const char *name, const char *when, char *err, size_t errlen)
 		snprintf(err, errlen, "already in %s mode", name);
 		return -1;
 	}
+	if (sync_busy()) {
+		snprintf(err, errlen, "Sync in progress");
+		return -1;
+	}
 	if (!disc_has(name)) {
 		snprintf(err, errlen, "not available with this kernel");
 		return -1;

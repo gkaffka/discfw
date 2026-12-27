@@ -1,0 +1,306 @@
+#!/bin/sh
+# Music library sync helper over SSH + rsync.
+# Invoked by discsys with SYNC_* environment variables; prints structured progress lines to stdout.
+set -fu
+
+VERB="${1:-}"
+M="${SYNC_ROOT:-/media/sd}"
+SSH_DIR="${SYNC_SSH_DIR:-/usr/data/discfw/ssh}"
+LOCK="${SYNC_LOCK:-/run/musicsync.lock}"
+KEY="$SSH_DIR/sync_key"
+PUB="$SSH_DIR/sync_key.pub"
+HOST="${SYNC_HOST:-}"
+PORT="${SYNC_PORT-22}"
+USER="${SYNC_USER:-}"
+PASS="${SYNC_PASS:-}"
+unset SYNC_PASS
+RPATH="${SYNC_PATH:-}"
+DEST="${SYNC_DEST:-}"
+MODE="${SYNC_MODE:-update}"
+TOTAL="${SYNC_TOTAL:-0}"
+FAKE="${DISC_FAKE_HW:-0}"
+REMOUNTED=0
+CHILD_PID=""
+WORK=""
+
+log() {
+	[ "$FAKE" = "1" ] && return 0
+	command -v logger >/dev/null 2>&1 && logger -t musicsync -- "$*"
+}
+
+fail() {
+	printf 'error kind=%s msg=%s\n' "$1" "$2"
+	exit 1
+}
+
+ensure_key() {
+	(
+		umask 077
+		mkdir -p "$SSH_DIR" "$SSH_DIR/root"
+		chmod 700 "$SSH_DIR" "$SSH_DIR/root" 2>/dev/null || true
+		if [ ! -f "$KEY" ]; then
+			if command -v dropbearkey >/dev/null 2>&1; then
+				dropbearkey -t ed25519 -f "$KEY" >/dev/null 2>&1 || exit 1
+			elif command -v ssh-keygen >/dev/null 2>&1; then
+				ssh-keygen -q -t ed25519 -N "" -f "$KEY" >/dev/null 2>&1 || exit 1
+			else
+				exit 1
+			fi
+		fi
+		if [ ! -s "$PUB" ]; then
+			if command -v dropbearkey >/dev/null 2>&1; then
+				dropbearkey -y -f "$KEY" 2>/dev/null | grep '^ssh-' > "${PUB}.new"
+			elif command -v ssh-keygen >/dev/null 2>&1; then
+				ssh-keygen -y -f "$KEY" 2>/dev/null | grep '^ssh-' > "${PUB}.new"
+			else
+				exit 1
+			fi
+			if [ -s "${PUB}.new" ]; then
+				mv "${PUB}.new" "$PUB"
+			else
+				rm -f "${PUB}.new"
+				exit 1
+			fi
+		fi
+	)
+	[ -s "$PUB" ]
+}
+
+if [ "$VERB" = "key" ]; then
+	if ensure_key; then
+		printf 'key %s\n' "$(head -n 1 "$PUB")"
+		exit 0
+	fi
+	fail key "Could not generate SSH key"
+fi
+
+# Validate required settings against option injection and path traversal.
+[ -n "$HOST" ] || fail config "Set server host first"
+[ -n "$RPATH" ] || fail config "Set server music folder first"
+case "$HOST" in
+	-*|*[[:space:]]*|*@*|*/*|*\"*|*\'*)
+		fail config "Invalid server host"
+		;;
+	*:*)
+		# Only allow bracketed IPv6 literals ([addr]); reject host::module rsync-daemon syntax.
+		case "$HOST" in
+			\[*\])
+				inner="${HOST#\[}"
+				inner="${inner%\]}"
+				case "$inner" in
+					""|*[!0-9a-fA-F:.]*) fail config "Invalid server host" ;;
+				esac
+				;;
+			*) fail config "Invalid server host" ;;
+		esac
+		;;
+esac
+if [ "$FAKE" != "1" ] || [ "$HOST" != "local" ]; then
+	[ -n "$USER" ] || fail config "Set SSH username first"
+	case "$USER" in
+		-*|*[[:space:]]*|*:*|*@*|*/*|*\"*|*\'*)
+			fail config "Invalid SSH username"
+			;;
+	esac
+fi
+case "$PORT" in
+	""|*[!0-9]*) fail config "Invalid SSH port" ;;
+esac
+PORT_NUM="$(printf '%s' "$PORT" | sed 's/^0*//')"
+[ -n "$PORT_NUM" ] && [ "${#PORT_NUM}" -le 5 ] && [ "$PORT_NUM" -ge 1 ] && [ "$PORT_NUM" -le 65535 ] || fail config "Invalid SSH port"
+PORT="$PORT_NUM"
+case "$DEST" in
+	/*|..|../*|*/..|*/../*) fail config "SD subfolder must be relative" ;;
+esac
+command -v rsync >/dev/null 2>&1 || fail tool "rsync not installed"
+
+# Trim trailing slashes on source/dest paths.
+while [ "${RPATH%/}" != "$RPATH" ] && [ "$RPATH" != "/" ]; do RPATH="${RPATH%/}"; done
+while [ "${DEST%/}" != "$DEST" ]; do DEST="${DEST%/}"; done
+
+LOCAL="$M"
+[ -n "$DEST" ] && LOCAL="$M/$DEST"
+
+# Check SD card mount.
+if [ "$FAKE" != "1" ]; then
+	grep -q " $M " /proc/mounts || fail nosd "No SD card mounted"
+else
+	[ -d "$M" ] || fail nosd "No SD card mounted"
+fi
+
+# Serialize sync runs so a cancelling run finishes remounting /media/sd read-only first.
+mkdir -p "$(dirname "$LOCK")" 2>/dev/null || true
+exec 9>"$LOCK"
+flock -n 9 || fail busy "Sync already running"
+
+# Build rsync transport args: local directory mode only allowed under DISC_FAKE_HW=1 for tests.
+USE_LOCAL=0
+if [ "$FAKE" = "1" ] && [ "$HOST" = "local" ]; then
+	USE_LOCAL=1
+	[ -d "$RPATH" ] || fail path "Server folder not found"
+	SRC="$RPATH/"
+else
+	ensure_key >/dev/null 2>&1 || true
+	KEY_OPT=""
+	if [ -f "$KEY" ]; then
+		case "$KEY" in
+			*[[:space:]]*|*\"*|*\'*) ;;
+			*) KEY_OPT="-i $KEY" ;;
+		esac
+	fi
+	if command -v dbclient >/dev/null 2>&1; then
+		if [ -n "$PASS" ]; then
+			export DROPBEAR_PASSWORD="$PASS"
+		else
+			unset DROPBEAR_PASSWORD
+		fi
+		RSH="dbclient -y -p $PORT -K 15 $KEY_OPT"
+	else
+		RSH="ssh -p $PORT -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 $KEY_OPT"
+	fi
+	SRC="${USER}@${HOST}:${RPATH}/"
+fi
+
+MODE_FLAG=""
+case "$MODE" in
+	add) MODE_FLAG="--ignore-existing" ;;
+	mirror) MODE_FLAG="--delete" ;;
+	*) MODE_FLAG="" ;;
+esac
+
+remount_ro() {
+	[ "$REMOUNTED" = "1" ] && [ "$FAKE" != "1" ] || return 0
+	sync
+	i=0
+	while [ $i -lt 15 ]; do
+		if mount -o remount,ro "$M" 2>/dev/null; then
+			REMOUNTED=0
+			return 0
+		fi
+		i=$((i + 1))
+		sleep 0.2
+	done
+	log "failed to remount $M read-only"
+	return 1
+}
+
+cleanup() {
+	if [ -n "$CHILD_PID" ]; then
+		trap '' TERM
+		kill -TERM 0 2>/dev/null || true
+		kill "$CHILD_PID" 2>/dev/null || true
+		wait "$CHILD_PID" 2>/dev/null || true
+		CHILD_PID=""
+	fi
+	remount_ro || true
+	[ -n "$WORK" ] && rm -rf "$WORK"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM
+
+classify_err() {
+	errf="$1"
+	if [ -s "$errf" ]; then
+		last="$(tail -n 3 "$errf" | tr '\n\t' '  ' | sed 's/  */ /g')"
+		log "rsync error: $last"
+	fi
+	if grep -qiE 'host key|mismatch|differs|identification has changed' "$errf" 2>/dev/null; then
+		fail hostkey "Server host key changed"
+	elif grep -qiE 'permission denied|auth|publickey|password' "$errf" 2>/dev/null; then
+		fail auth "Authentication failed"
+	elif grep -qiE 'no route|refused|timed out|could not resolve|unreachable|connection reset|exited' "$errf" 2>/dev/null; then
+		fail connect "Could not reach server"
+	elif grep -qiE 'no such file|failed: No such|change_dir' "$errf" 2>/dev/null; then
+		fail path "Server folder not found"
+	elif grep -qiE 'no space left' "$errf" 2>/dev/null; then
+		fail space "Not enough space on SD card"
+	else
+		fail rsync "Sync failed"
+	fi
+}
+
+# Compare by file size (--size-only) without -t: FAT32/exFAT cards populated on
+# macOS/Windows store local-time timestamps while the player mounts /media/sd in
+# UTC, shifting every mtime by the TZ offset (1-2+ hours). Omitting -t avoids
+# rewriting mtimes on unchanged files and forcing full MPD rescans. -8 preserves
+# UTF-8 filenames in progress output; -s protects remote paths with spaces/$.
+run_rsync() {
+	if [ "$USE_LOCAL" = "1" ]; then
+		rsync -r -8 -s --size-only \
+			--exclude='.DS_Store' --exclude='._*' --exclude='.localized' \
+			--exclude='.thumbnails/' --exclude='__pycache__/' --exclude='*.pyc' \
+			$MODE_FLAG "$@" </dev/null
+	else
+		rsync -r -8 -s --size-only -e "$RSH" \
+			--exclude='.DS_Store' --exclude='._*' --exclude='.localized' \
+			--exclude='.thumbnails/' --exclude='__pycache__/' --exclude='*.pyc' \
+			$MODE_FLAG "$@" </dev/null
+	fi
+}
+
+WORK="$(mktemp -d)" || fail tool "Could not create temp dir"
+TMP_OUT="$WORK/out"
+TMP_ERR="$WORK/err"
+
+case "$VERB" in
+preview)
+	if ! run_rsync -in --out-format='%i	%n' -- "$SRC" "$LOCAL/" >"$TMP_OUT" 2>"$TMP_ERR"; then
+		classify_err "$TMP_ERR"
+	fi
+	COPY=0
+	DEL=0
+	while IFS="$(printf '\t')" read -r code name; do
+		case "$code" in
+			*deleting*)
+				case "$name" in
+					*/|"") ;;
+					*) DEL=$((DEL + 1)) ;;
+				esac
+				;;
+			\>f*|\<f*|cf*)
+				COPY=$((COPY + 1))
+				;;
+		esac
+	done < "$TMP_OUT"
+	printf 'preview copy=%d del=%d\n' "$COPY" "$DEL"
+	;;
+run)
+	if [ "$FAKE" != "1" ]; then
+		mount -o remount,rw "$M" 2>/dev/null || fail rw "Could not mount SD card writable"
+		REMOUNTED=1
+	fi
+	mkdir -p "$LOCAL" || fail rw "Could not create SD subfolder"
+	FIFO="$WORK/fifo"
+	mkfifo "$FIFO" || fail tool "Could not create pipe"
+	run_rsync --out-format='%i	%n' -- "$SRC" "$LOCAL/" >"$FIFO" 2>"$TMP_ERR" &
+	CHILD_PID=$!
+	DONE=0
+	DELETED=0
+	while IFS="$(printf '\t')" read -r code name; do
+		case "$code" in
+			*deleting*)
+				case "$name" in
+					*/|"") ;;
+					*) DELETED=$((DELETED + 1)) ;;
+				esac
+				;;
+			\>f*|\<f*|cf*)
+				DONE=$((DONE + 1))
+				base="${name##*/}"
+				printf 'progress done=%d total=%d file=%s\n' "$DONE" "$TOTAL" "$base"
+				;;
+		esac
+	done < "$FIFO"
+	wait "$CHILD_PID"
+	RC=$?
+	CHILD_PID=""
+	if [ "$RC" -ne 0 ]; then
+		classify_err "$TMP_ERR"
+	fi
+	remount_ro || true
+	printf 'done copied=%d deleted=%d\n' "$DONE" "$DELETED"
+	;;
+*)
+	fail config "Usage: musicsync key|preview|run"
+	;;
+esac

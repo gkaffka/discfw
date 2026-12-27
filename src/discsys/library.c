@@ -147,6 +147,8 @@ static gboolean on_mounts(gint fd, GIOCondition cond, gpointer data)
 		announce();
 		if (mounted)
 			check("card mounted");
+		else
+			sync_on_unmount();
 	}
 	return G_SOURCE_CONTINUE;
 }

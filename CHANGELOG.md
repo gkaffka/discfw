@@ -7,6 +7,7 @@
 - Audiobooks and podcasts: the player continues each file from its last position. Put the files in the `Audiobooks` or `Podcasts` folder, or hold a different folder and select "Mark as…". (@nosagadu)
 - Favorites: tap ♡ on Now playing or hold a track in Folders, Library, Queue or playlists to add or remove it from the `Favorites` MPD playlist. Browse it from Library → Favorites or Playlists. If you already have a playlist named `Favorites`, the heart button modifies that playlist. (@gkaffka)
 - Home screen layout: choose between Grid (default), Ring, Dial, Pills and Wheel in Settings → Display → Home layout. (@gkaffka)
+- Music sync from server: pull tracks over Wi-Fi via SSH and `rsync` from Settings → Library → Sync from server, with dry-run preview, Update / Add only / Mirror modes, and Ed25519 SSH key or password authentication. (@gkaffka)
 
 ### Fixed
 

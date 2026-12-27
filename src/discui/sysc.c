@@ -174,6 +174,26 @@ static void parse_ota(const char *line)
 	ota_overlay_update();
 }
 
+static void parse_sync(const char *line)
+{
+	bool was_syncing = !strcmp(app.sys.sync.state, "syncing");
+
+	kv_get(line, "sync", app.sys.sync.state, sizeof(app.sys.sync.state));
+	app.sys.sync.copy = kv_get_int(line, "synccopy", 0);
+	app.sys.sync.del = kv_get_int(line, "syncdel", 0);
+	app.sys.sync.done = kv_get_int(line, "syncdone", 0);
+	app.sys.sync.total = kv_get_int(line, "synctotal", 0);
+	kv_get(line, "syncfile", app.sys.sync.file, sizeof(app.sys.sync.file));
+	kv_get(line, "syncerr", app.sys.sync.err, sizeof(app.sys.sync.err));
+	kv_get(line, "syncmsg", app.sys.sync.msg, sizeof(app.sys.sync.msg));
+	app.sys.sync.seq++;
+	if ((!strcmp(app.sys.sync.state, "done") && (app.sys.sync.done > 0 || app.sys.sync.del > 0)) ||
+	    (was_syncing && strcmp(app.sys.sync.state, "syncing"))) {
+		fsdir_invalidate();
+		lyrics_invalidate();
+	}
+}
+
 static void parse_power(const char *line)
 {
 	app.sys.powered = kv_get_int(line, "powered", 0);
@@ -222,9 +242,13 @@ static void on_line(struct lconn *c, char *line, void *arg)
 		parse_rtp(line);
 		app.sys.sleep_left = kv_get_int(line, "sleep", 0);
 		parse_ota(line);
+		parse_sync(line);
 		parse_power(line);
 	} else if (!strcmp(tag, "!ota")) {
 		parse_ota(line);
+		app_notify(EV_SYS);
+	} else if (!strcmp(tag, "!sync")) {
+		parse_sync(line);
 		app_notify(EV_SYS);
 	} else if (!strcmp(tag, "!screen")) {
 		parse_screen(line, "state");

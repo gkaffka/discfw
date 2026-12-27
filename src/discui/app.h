@@ -84,6 +84,11 @@ struct sysstate {
 		int pct, need, blocks, done, dur, left;
 		bool notes;
 	} ota;
+	struct {
+		char state[16], file[128], err[24], msg[128];
+		int copy, del, done, total;
+		unsigned seq;
+	} sync;
 	int sleep_left;
 	bool powered;
 	char profile[16];

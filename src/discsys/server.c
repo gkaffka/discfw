@@ -119,6 +119,7 @@ static void snapshot(struct client *cl, const char *tag)
 	kv_int(&b, "sleep", sys.sleep_left_s);
 	power_status(&b);
 	ota_fields(&b);
+	sync_fields(&b);
 	reply(cl, &b);
 }
 
@@ -335,6 +336,17 @@ static void handle(struct client *cl, char *line)
 		struct kvbuf out;
 		kv_init(&out);
 		if (ota_command(a1, &out, e, sizeof(e))) {
+			err(cl, e);
+		} else {
+			lc_puts(&cl->c, out.s ? out.s : "");
+			ok(cl);
+		}
+		kv_free(&out);
+	} else if (!strcmp(cmd, "sync")) {
+		char e[96] = "";
+		struct kvbuf out;
+		kv_init(&out);
+		if (sync_command(a1, &out, e, sizeof(e))) {
 			err(cl, e);
 		} else {
 			lc_puts(&cl->c, out.s ? out.s : "");

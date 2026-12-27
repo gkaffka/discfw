@@ -228,6 +228,14 @@ bool ota_installing(void);
 void ota_ui_hello(void);
 void ota_channel_changed(void);
 
+void sync_init(void);
+void sync_fields(struct kvbuf *b);
+int sync_command(const char *verb, struct kvbuf *out, char *err, size_t errlen);
+bool sync_busy(void);
+void sync_config_changed(void);
+void sync_on_unmount(void);
+void sync_stop(void);
+
 void hw_fake_bat(const char *fields);
 
 void eq_init(void);
